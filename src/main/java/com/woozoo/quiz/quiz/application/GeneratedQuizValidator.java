@@ -35,7 +35,8 @@ public class GeneratedQuizValidator {
         ANSWER_COUNT,
         DUPLICATE_OPTION,
         SOURCE_NOT_IN_CONCEPT,
-        QUOTE_NOT_IN_SOURCE
+        QUOTE_NOT_IN_SOURCE,
+        TYPE_NOT_ALLOWED
     }
 
     // 생성기는 개념을 만들지 않고 요청에 보낸 개념을 번호로 가리킨다. 그래서 개념을 다듬을 일 없이 문제 하나하나만 본다.
@@ -64,6 +65,13 @@ public class GeneratedQuizValidator {
             if (rejection.isPresent()) {
                 rejected.merge(rejection.get(), 1, Integer::sum);
                 countTypes(rejectedTypes, Collections.singletonList(question));
+                // 태그가 놓친 재료인지, 재료 없는 곳에 붙인 부풀림인지 사람이 가려 보려고 버린 문제를 그대로 남긴다
+                if (rejection.get() == Rejection.TYPE_NOT_ALLOWED) {
+                    AssignedConcept concept = conceptByNo.get(question.conceptNo());
+                    log.debug("허용되지 않은 유형: {} (개념 {} {}, 태그 {}, 허용 {})\n문제: {}\n보기: {}\n인용: {}",
+                            question.cognitiveType(), concept.no(), concept.name(), concept.tags(),
+                            concept.allowedTypes(), question.content(), question.options(), question.sourceQuote());
+                }
             } else {
                 validQuestions.add(question);
             }
@@ -144,6 +152,9 @@ public class GeneratedQuizValidator {
         }
         if (!hasRequiredFields(question)) {
             return Optional.of(Rejection.MISSING_FIELD);
+        }
+        if (!concept.allowedTypes().contains(question.cognitiveType())) {
+            return Optional.of(Rejection.TYPE_NOT_ALLOWED);
         }
         if (!hasExactlyOneAnswer(question.options())) {
             return Optional.of(Rejection.ANSWER_COUNT);

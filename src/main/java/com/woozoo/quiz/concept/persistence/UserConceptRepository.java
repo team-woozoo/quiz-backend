@@ -1,6 +1,7 @@
 package com.woozoo.quiz.concept.persistence;
 
 import com.woozoo.quiz.concept.domain.ConceptPage;
+import com.woozoo.quiz.concept.domain.ConceptTag;
 import com.woozoo.quiz.concept.domain.UserConcept;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -68,6 +69,22 @@ public class UserConceptRepository {
                         """)
                 .param("userConceptId", userConceptId)
                 .query(ConceptPage.class)
+                .list();
+    }
+
+    // 대표 개념은 태그를 저장하지 않고, 이어진 자료 개념들의 태그를 그때그때 모은다. 태그의 원본이 자료 개념 하나라 어긋나지 않는다.
+    // 여러 자료 개념이 묶이면 같은 태그가 겹쳐 나와 하나로 줄이고, user 메시지에 늘 같은 순서로 나가게 정렬한다
+    public List<ConceptTag> findTags(long userConceptId) {
+        return jdbcClient.sql("""
+                SELECT DISTINCT tag
+                FROM concept_mapping cm
+                JOIN material_concept mc ON mc.id = cm.material_concept_id
+                CROSS JOIN unnest(mc.tags) AS tag
+                WHERE cm.user_concept_id = :userConceptId
+                ORDER BY tag
+                """)
+                .param("userConceptId", userConceptId)
+                .query(ConceptTag.class)
                 .list();
     }
 }

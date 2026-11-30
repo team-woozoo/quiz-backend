@@ -28,6 +28,7 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.core.io.ClassPathResource;
 
 import java.time.Duration;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -45,7 +46,8 @@ class LlmQuizGenerationAdapterTest {
         return QuizGenerationRequest.forNormal(
                 List.of(new SourceChunk(1, "TCP는 연결 지향 프로토콜이다.")),
                 QuizFormat.OX, Difficulty.NORMAL, 1, Map.of(),
-                List.of(new AssignedConcept(1, "TCP", "연결 지향 프로토콜이다.", List.of(1), List.of(), 0)), scope);
+                List.of(new AssignedConcept(1, "TCP", "연결 지향 프로토콜이다.", List.of(1), List.of(), 0,
+                        EnumSet.of(CognitiveType.REMEMBER))), scope);
     }
 
     // 게이트웨이가 돌려주는 모양 그대로다. 필드 이름은 GeneratedQuiz 레코드에서 만든 스키마를 따른다
