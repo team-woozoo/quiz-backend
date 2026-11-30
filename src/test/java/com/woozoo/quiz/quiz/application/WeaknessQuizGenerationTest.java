@@ -27,7 +27,6 @@ import com.woozoo.quiz.quiz.persistence.QuizRepository;
 import com.woozoo.quiz.quiz.port.GeneratedOption;
 import com.woozoo.quiz.quiz.port.GeneratedQuestion;
 import com.woozoo.quiz.quiz.port.GeneratedQuiz;
-import com.woozoo.quiz.quiz.port.QuizGenerationPort;
 import com.woozoo.quiz.quiz.port.QuizGenerationRequest;
 import com.woozoo.quiz.quiz.port.SourceChunk;
 import org.junit.jupiter.api.BeforeEach;
@@ -64,7 +63,7 @@ class WeaknessQuizGenerationTest {
     private static final String PAGE_4 = "TCP는 3-way handshake로 연결을 맺는다.";
 
     @MockitoBean
-    QuizGenerationPort quizGenerationPort;
+    ParallelQuizGenerator parallelQuizGenerator;
 
     @Autowired
     QuizGenerationService quizGenerationService;
@@ -120,7 +119,7 @@ class WeaknessQuizGenerationTest {
 
     // 겨냥한 개념(1번)의 문제 둘과, 같은 페이지에 있는 다른 개념을 가리킨 문제 하나를 돌려준다
     private void generatorAnswersWithOtherConceptMixedIn() {
-        given(quizGenerationPort.generateQuiz(any())).willReturn(new GeneratedQuiz(List.of(
+        given(parallelQuizGenerator.generate(any())).willReturn(new GeneratedQuiz(List.of(
                 question(1, "1쪽 문제", PAGE_1, 1),
                 question(1, "4쪽 문제", PAGE_4, 2),
                 question(2, "다른 개념 문제", PAGE_1, 1))));
@@ -150,7 +149,7 @@ class WeaknessQuizGenerationTest {
         requestWeakness(tcp);
 
         ArgumentCaptor<QuizGenerationRequest> sent = ArgumentCaptor.forClass(QuizGenerationRequest.class);
-        verify(quizGenerationPort).generateQuiz(sent.capture());
+        verify(parallelQuizGenerator).generate(sent.capture());
         QuizGenerationRequest request = sent.getValue();
         // 자료의 seq(1, 3)가 아니라 보내는 순서대로 1, 2 다
         assertThat(request.chunks()).containsExactly(new SourceChunk(1, PAGE_1), new SourceChunk(2, PAGE_4));
@@ -179,20 +178,20 @@ class WeaknessQuizGenerationTest {
         requestWeakness(tcp, Difficulty.HARD);
 
         ArgumentCaptor<QuizGenerationRequest> sent = ArgumentCaptor.forClass(QuizGenerationRequest.class);
-        verify(quizGenerationPort).generateQuiz(sent.capture());
+        verify(parallelQuizGenerator).generate(sent.capture());
         assertThat(sent.getValue().scope()).isEqualTo(SourceScope.GROUNDED);
     }
 
     // UDP 특징은 3쪽 한 장에만 나와, 같은 사실을 돌려 쓰지 않게 문제를 덜 내고 그 수를 허용 유형에 나눈다
     @Test
     void 페이지가_적은_개념은_페이지_수에_맞춰_문제를_덜_요청한다() {
-        given(quizGenerationPort.generateQuiz(any())).willReturn(new GeneratedQuiz(List.of(
+        given(parallelQuizGenerator.generate(any())).willReturn(new GeneratedQuiz(List.of(
                 question("3쪽 문제", PAGE_3, 1))));
 
         requestWeakness(udp);
 
         ArgumentCaptor<QuizGenerationRequest> sent = ArgumentCaptor.forClass(QuizGenerationRequest.class);
-        verify(quizGenerationPort).generateQuiz(sent.capture());
+        verify(parallelQuizGenerator).generate(sent.capture());
         assertThat(sent.getValue().chunks()).containsExactly(new SourceChunk(1, PAGE_3));
         assertThat(sent.getValue().questionCount()).isEqualTo(3);
         assertThat(sent.getValue().cognitiveTypeCounts()).containsOnlyKeys(
@@ -207,13 +206,13 @@ class WeaknessQuizGenerationTest {
         long untagged = materialConceptRepository.save(materialId, "IP", "패킷 전달", List.of());
         materialConceptRepository.linkChunk(untagged, chunkIdByPage.get(1));
         materialConceptRepository.linkChunk(untagged, chunkIdByPage.get(4));
-        given(quizGenerationPort.generateQuiz(any())).willReturn(new GeneratedQuiz(List.of(
+        given(parallelQuizGenerator.generate(any())).willReturn(new GeneratedQuiz(List.of(
                 question("1쪽 문제", PAGE_1, 1))));
 
         requestWeakness(untagged);
 
         ArgumentCaptor<QuizGenerationRequest> sent = ArgumentCaptor.forClass(QuizGenerationRequest.class);
-        verify(quizGenerationPort).generateQuiz(sent.capture());
+        verify(parallelQuizGenerator).generate(sent.capture());
         assertThat(sent.getValue().cognitiveTypeCounts()).containsExactly(entry(CognitiveType.REMEMBER, 2));
         assertThat(sent.getValue().questionCount()).isEqualTo(2);
     }
@@ -309,6 +308,6 @@ class WeaknessQuizGenerationTest {
 
         assertThat(job.status()).isEqualTo(GenerationStatus.FAILED);
         assertThat(job.errorCode()).isEqualTo(ErrorCode.NO_VALID_QUESTIONS.name());
-        verify(quizGenerationPort, never()).generateQuiz(any());
+        verify(parallelQuizGenerator, never()).generate(any());
     }
 }

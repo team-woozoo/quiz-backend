@@ -21,7 +21,6 @@ import com.woozoo.quiz.quiz.port.ConceptFocus;
 import com.woozoo.quiz.quiz.port.AssignedConcept;
 import com.woozoo.quiz.quiz.port.GeneratedQuiz;
 import com.woozoo.quiz.quiz.port.QuizGenerationException;
-import com.woozoo.quiz.quiz.port.QuizGenerationPort;
 import com.woozoo.quiz.quiz.port.QuizGenerationRequest;
 import com.woozoo.quiz.quiz.port.SourceChunk;
 import lombok.extern.slf4j.Slf4j;
@@ -50,7 +49,7 @@ public class QuizGenerationWorker {
     private final MaterialConceptRepository materialConceptRepository;
     private final UserConceptRepository userConceptRepository;
     private final QuizRepository quizRepository;
-    private final QuizGenerationPort quizGenerationPort;
+    private final ParallelQuizGenerator parallelQuizGenerator;
     private final GeneratedQuizValidator generatedQuizValidator;
     private final QuizWriter quizWriter;
     private final Map<Difficulty, Map<CognitiveType, Integer>> weightByDifficulty;
@@ -70,7 +69,7 @@ public class QuizGenerationWorker {
                                 MaterialConceptRepository materialConceptRepository,
                                 UserConceptRepository userConceptRepository,
                                 QuizRepository quizRepository,
-                                QuizGenerationPort quizGenerationPort,
+                                ParallelQuizGenerator parallelQuizGenerator,
                                 GeneratedQuizValidator generatedQuizValidator,
                                 QuizWriter quizWriter,
                                 @Value("${quiz.generation.cognitive-weight.easy}") String easyWeight,
@@ -90,7 +89,7 @@ public class QuizGenerationWorker {
         this.materialConceptRepository = materialConceptRepository;
         this.userConceptRepository = userConceptRepository;
         this.quizRepository = quizRepository;
-        this.quizGenerationPort = quizGenerationPort;
+        this.parallelQuizGenerator = parallelQuizGenerator;
         this.generatedQuizValidator = generatedQuizValidator;
         this.quizWriter = quizWriter;
         // 난이도는 유형을 거르지 않고 비율만 기울인다. 심화를 켠 HARD 에서 기억과 이해를 빼는 일은 개념의 허용 유형에서 한다
@@ -251,9 +250,10 @@ public class QuizGenerationWorker {
         quizWriter.saveWeakness(job, validated, chunkIdBySeq, materialConceptIdByChunkId);
     }
 
+    // 생성은 유형마다 나눠 동시에 부르고, 모은 결과를 원래 요청으로 검사한다.
     // 판정은 AI 호출이라 비용이 들어서, 규칙 검증을 통과한 문제만 보낸다
     private GeneratedQuiz generateAndValidate(QuizGenerationRequest request) {
-        GeneratedQuiz generated = quizGenerationPort.generateQuiz(request);
+        GeneratedQuiz generated = parallelQuizGenerator.generate(request);
         GeneratedQuiz validated = generatedQuizValidator.validate(request, generated);
         GeneratedQuiz judged = questionTypeJudger.keepMatched(request.chunks(), validated);
 

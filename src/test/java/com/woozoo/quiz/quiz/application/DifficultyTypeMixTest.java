@@ -18,7 +18,6 @@ import com.woozoo.quiz.quiz.domain.Difficulty;
 import com.woozoo.quiz.quiz.domain.QuizFormat;
 import com.woozoo.quiz.quiz.domain.SourceScope;
 import com.woozoo.quiz.quiz.port.QuizGenerationException;
-import com.woozoo.quiz.quiz.port.QuizGenerationPort;
 import com.woozoo.quiz.quiz.port.QuizGenerationRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,7 +54,7 @@ import static org.mockito.Mockito.verify;
 class DifficultyTypeMixTest {
 
     @MockitoBean
-    QuizGenerationPort quizGenerationPort;
+    ParallelQuizGenerator parallelQuizGenerator;
 
     @Autowired
     QuizGenerationService quizGenerationService;
@@ -71,7 +70,7 @@ class DifficultyTypeMixTest {
     @BeforeEach
     void setup() {
         userId = userRepository.save(new NewUser("mix@test.com", "1234", "홍길동"));
-        given(quizGenerationPort.generateQuiz(any())).willThrow(new QuizGenerationException("확인만 한다"));
+        given(parallelQuizGenerator.generate(any())).willThrow(new QuizGenerationException("확인만 한다"));
     }
 
     // 개념마다 청크 하나를 두고, 받은 태그를 붙여 저장한 자료를 만든다
@@ -103,7 +102,7 @@ class DifficultyTypeMixTest {
     private QuizGenerationRequest sentRequest(long materialId, Difficulty difficulty) {
         request(materialId, difficulty);
         ArgumentCaptor<QuizGenerationRequest> sent = ArgumentCaptor.forClass(QuizGenerationRequest.class);
-        verify(quizGenerationPort).generateQuiz(sent.capture());
+        verify(parallelQuizGenerator).generate(sent.capture());
         return sent.getValue();
     }
 
@@ -182,6 +181,6 @@ class DifficultyTypeMixTest {
         long jobId = request(materialWith(repeat(3, List.of(ConceptTag.CONTRAST))), Difficulty.HARD);
 
         assertThat(quizGenerationService.getJob(userId, jobId).errorCode()).isEqualTo(ErrorCode.NO_VALID_QUESTIONS.name());
-        verify(quizGenerationPort, never()).generateQuiz(any());
+        verify(parallelQuizGenerator, never()).generate(any());
     }
 }
