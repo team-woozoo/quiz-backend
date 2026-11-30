@@ -1,6 +1,7 @@
 package com.woozoo.quiz.quiz.application;
 
 import com.woozoo.quiz.concept.domain.ConceptPage;
+import com.woozoo.quiz.concept.domain.ConceptTag;
 import com.woozoo.quiz.concept.domain.MaterialConcept;
 import com.woozoo.quiz.concept.domain.UserConcept;
 import com.woozoo.quiz.concept.persistence.MaterialConceptRepository;
@@ -30,9 +31,13 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 // @Async 는 같은 클래스 안에서 부르면 프록시를 거치지 않아 동기로 돈다. 그래서 서비스와 다른 컴포넌트로 둔다
@@ -48,10 +53,12 @@ public class QuizGenerationWorker {
     private final QuizGenerationPort quizGenerationPort;
     private final GeneratedQuizValidator generatedQuizValidator;
     private final QuizWriter quizWriter;
-    private final Map<Difficulty, Map<CognitiveType, Integer>> cognitiveTypeCountsByDifficulty;
+    private final Map<Difficulty, Map<CognitiveType, Integer>> weightByDifficulty;
     private final int questionCount;
+    private final int perConceptCap;
     private final int weaknessQuestionCount;
-    private final Map<CognitiveType, Integer> weaknessCognitiveTypeCounts;
+    private final Map<CognitiveType, Integer> weaknessWeight;
+    private final int weaknessCapPerType;
     private final int askedQuestionLimit;
     private final int weaknessQuestionsPerPage;
     private final ApplicationEventPublisher eventPublisher;
@@ -66,12 +73,14 @@ public class QuizGenerationWorker {
                                 QuizGenerationPort quizGenerationPort,
                                 GeneratedQuizValidator generatedQuizValidator,
                                 QuizWriter quizWriter,
-                                @Value("${quiz.generation.cognitive-mix.easy}") String easyMix,
-                                @Value("${quiz.generation.cognitive-mix.normal}") String normalMix,
-                                @Value("${quiz.generation.cognitive-mix.hard}") String hardMix,
+                                @Value("${quiz.generation.cognitive-weight.easy}") String easyWeight,
+                                @Value("${quiz.generation.cognitive-weight.normal}") String normalWeight,
+                                @Value("${quiz.generation.cognitive-weight.hard}") String hardWeight,
                                 @Value("${quiz.generation.question-count}") int questionCount,
+                                @Value("${quiz.generation.per-concept-cap}") int perConceptCap,
                                 @Value("${quiz.generation.weakness.question-count}") int weaknessQuestionCount,
-                                @Value("${quiz.generation.weakness.cognitive-mix}") String weaknessCognitiveMix,
+                                @Value("${quiz.generation.weakness.cognitive-weight}") String weaknessWeight,
+                                @Value("${quiz.generation.weakness.cap-per-type}") int weaknessCapPerType,
                                 @Value("${quiz.generation.weakness.asked-question-limit}") int askedQuestionLimit,
                                 @Value("${quiz.generation.weakness.questions-per-page}") int weaknessQuestionsPerPage,
                                 ApplicationEventPublisher eventPublisher, QuestionTypeJudger questionTypeJudger,
@@ -84,15 +93,17 @@ public class QuizGenerationWorker {
         this.quizGenerationPort = quizGenerationPort;
         this.generatedQuizValidator = generatedQuizValidator;
         this.quizWriter = quizWriter;
-        // HARD 비율은 심화 문제용이다. 심화를 끄면 HARD 도 근거 문제라 NORMAL 비율로 요청한다
-        this.cognitiveTypeCountsByDifficulty = Map.of(
-                Difficulty.EASY, CognitiveMix.parse(easyMix, questionCount),
-                Difficulty.NORMAL, CognitiveMix.parse(normalMix, questionCount),
-                Difficulty.HARD, CognitiveMix.parse(extendedEnabled ? hardMix : normalMix, questionCount)
+        // 난이도는 유형을 거르지 않고 비율만 기울인다. 심화를 켠 HARD 에서 기억과 이해를 빼는 일은 개념의 허용 유형에서 한다
+        this.weightByDifficulty = Map.of(
+                Difficulty.EASY, CognitiveMix.parse(easyWeight),
+                Difficulty.NORMAL, CognitiveMix.parse(normalWeight),
+                Difficulty.HARD, CognitiveMix.parse(hardWeight)
         );
         this.questionCount = questionCount;
+        this.perConceptCap = perConceptCap;
         this.weaknessQuestionCount = weaknessQuestionCount;
-        this.weaknessCognitiveTypeCounts = CognitiveMix.parse(weaknessCognitiveMix, weaknessQuestionCount);
+        this.weaknessWeight = CognitiveMix.parse(weaknessWeight);
+        this.weaknessCapPerType = weaknessCapPerType;
         this.askedQuestionLimit = askedQuestionLimit;
         this.weaknessQuestionsPerPage = weaknessQuestionsPerPage;
         this.eventPublisher = eventPublisher;
@@ -130,33 +141,52 @@ public class QuizGenerationWorker {
 
         List<StoredChunk> chunks = materialRepository.findChunks(job.materialId());
         List<MaterialConcept> concepts = materialConceptRepository.findForGeneration(job.materialId());
-        // 업로드는 개념이 하나 이상일 때만 자료를 저장해 보통은 비지 않는다. 비었다면 문제를 붙일 곳이 없어 생성기를 부르지 않고 끝낸다
-        if (concepts.isEmpty()) {
-            throw new BusinessException(ErrorCode.NO_VALID_QUESTIONS);
-        }
 
         // 생성기는 개념을 요청 안의 번호로 가리키고, 저장은 개념 id 로 한다.
         // 번호를 두 곳에서 따로 매기면 어긋날 수 있어, 배정 개념과 대응 표를 이 반복 하나에서 만든다
         Map<Integer, Long> conceptIdByNo = new HashMap<>();
         List<AssignedConcept> assignedConcepts = new ArrayList<>();
 
+        // HARD 이면서 심화를 켰을 때만 심화 문제로 낸다. 개념의 허용 유형과 프롬프트 선택이 같은 값을 보게 여기서 한 번 정한다
+        SourceScope scope = job.difficulty() == Difficulty.HARD && extendedEnabled ? SourceScope.EXTENDED : SourceScope.GROUNDED;
+
         int no = 1;
         for (MaterialConcept concept : concepts) {
+            List<ConceptTag> conceptTags = concept.tags();
+            Set<CognitiveType> allowedTypes = AllowedCognitiveTypes.of(conceptTags);
+            // 한 번 호출로 내서 요청의 범위가 하나다. 심화 프롬프트는 기억과 이해를 내지 않아 그 유형을 뺀다.
+            // 유형별로 호출을 나눠 기억과 이해를 근거 문제로 따로 내게 되면 이 거르기는 지운다
+            if (scope == SourceScope.EXTENDED) {
+                allowedTypes.retainAll(EnumSet.of(CognitiveType.APPLY, CognitiveType.ANALYZE, CognitiveType.EVALUATE));
+            }
+            // 낼 수 있는 유형이 없는 개념은 보내지 않고 번호도 주지 않는다. 근거 문제는 기억이 늘 있어 심화에서만 생긴다
+            if (allowedTypes.isEmpty()) {
+                continue;
+            }
             assignedConcepts.add(new AssignedConcept(no, concept.name(), concept.description(),
-                    concept.chunkSeqs(), concept.tags(), concept.questionCount()));
+                    concept.chunkSeqs(), conceptTags, concept.questionCount(), Collections.unmodifiableSet(allowedTypes)));
             conceptIdByNo.put(no, concept.id());
             no++;
         }
+
+        // 업로드는 개념이 하나 이상일 때만 자료를 저장해 근거 문제라면 비지 않는다. 심화에서 규칙, 요인, 대안이 있는 개념이
+        // 하나도 없으면 빈다. 문제를 붙일 곳이 없어 생성기를 부르지 않고 끝낸다
+        if (assignedConcepts.isEmpty()) {
+            throw new BusinessException(ErrorCode.NO_VALID_QUESTIONS);
+        }
+
+        // 재료가 모자라면 유형별 개수의 합이 설정한 문제 수보다 작다. 생성기와 검증기가 같은 수를 보게 합을 문제 수로 넘긴다
+        Map<CognitiveType, Integer> cognitiveTypeCounts = cognitiveTypeCountsOf(assignedConcepts, job.difficulty());
+        int total = cognitiveTypeCounts.values().stream().mapToInt(Integer::intValue).sum();
 
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(
                 chunks.stream().map(chunk -> new SourceChunk(chunk.seq(), chunk.content())).toList(),
                 job.format(),
                 job.difficulty(),
-                questionCount,
-                cognitiveTypeCountsByDifficulty.get(job.difficulty()),
+                total,
+                cognitiveTypeCounts,
                 assignedConcepts,
-                // 지금은 HARD 일반 퀴즈만 심화 문제로 낸다. 심화를 끄면 HARD 도 근거 문제로 낸다
-                job.difficulty() == Difficulty.HARD && extendedEnabled ? SourceScope.EXTENDED : SourceScope.GROUNDED
+                scope
         );
 
         GeneratedQuiz validated = generateAndValidate(request);
@@ -197,13 +227,24 @@ public class QuizGenerationWorker {
         // 개념의 페이지가 적으면 같은 사실을 돌려 쓰거나 이름표를 부풀려 개수를 채운다. 페이지 수에 맞춰 덜 낸다
         int questionCount = Math.min(weaknessQuestionCount, chunks.size() * weaknessQuestionsPerPage);
 
+        // 허용 유형은 배분과 요청에 함께 쓴다. 배분에 쓴 유형과 생성기, 검증기가 보는 유형이 어긋나지 않게 한 번만 구한다.
+        // 약점 퀴즈는 늘 근거 문제라 기억이 있어 비지 않는다
+        List<ConceptTag> tags = userConceptRepository.findTags(job.userConceptId());
+        Set<CognitiveType> allowedTypes = AllowedCognitiveTypes.of(tags);
+
+        // 태그가 적은 개념은 상한에 막혀 questionCount 보다 적게 나뉜다. 그 합을 문제 수로 넘긴다
+        Map<CognitiveType, Integer> cognitiveTypeCounts = weaknessCountsOf(allowedTypes, questionCount);
+        int total = cognitiveTypeCounts.values().stream().mapToInt(Integer::intValue).sum();
+
         QuizGenerationRequest request = QuizGenerationRequest.forWeakness(
                 chunks,
                 job.format(),
                 job.difficulty(),
-                questionCount,
-                CognitiveMix.limitTo(weaknessCognitiveTypeCounts, questionCount),
-                new ConceptFocus(concept.name(), concept.description(), askedQuestions)
+                total,
+                cognitiveTypeCounts,
+                new ConceptFocus(concept.name(), concept.description(), askedQuestions),
+                tags,
+                Collections.unmodifiableSet(allowedTypes)
         );
 
         GeneratedQuiz validated = generateAndValidate(request);
@@ -225,5 +266,27 @@ public class QuizGenerationWorker {
     private void fail(long jobId, ErrorCode errorCode) {
         generationJobRepository.markFailed(jobId, errorCode);
         eventPublisher.publishEvent(new JobStatusChanged(jobId));
+    }
+
+    // 유형마다 그 유형을 허용하는 개념 수만큼 재료가 있다고 보고, 난이도 가중치로 나눈다.
+    // 개념 하나가 같은 유형을 몇 문제 받치는지는 perConceptCap 으로 정한다
+    private Map<CognitiveType, Integer> cognitiveTypeCountsOf(List<AssignedConcept> assignedConcepts,
+                                                              Difficulty difficulty) {
+        Map<CognitiveType, Integer> caps = new EnumMap<>(CognitiveType.class);
+        for (AssignedConcept assignedConcept : assignedConcepts) {
+            for (CognitiveType type : assignedConcept.allowedTypes()) {
+                caps.merge(type, perConceptCap, Integer::sum);
+            }
+        }
+        return CognitiveMix.allocate(weightByDifficulty.get(difficulty), questionCount, caps);
+    }
+
+    // 약점 퀴즈는 개념이 하나라 개념 수로 상한을 셀 수 없다. 허용 유형마다 같은 상한을 두어 한 유형에 몰리지 않게 한다
+    private Map<CognitiveType, Integer> weaknessCountsOf(Set<CognitiveType> allowed, int questionCount) {
+        Map<CognitiveType, Integer> caps = new EnumMap<>(CognitiveType.class);
+        for (CognitiveType type : allowed) {
+            caps.put(type, weaknessCapPerType);              // 허용 유형마다 같은 상한
+        }
+        return CognitiveMix.allocate(weaknessWeight, questionCount, caps);
     }
 }

@@ -11,6 +11,7 @@ import com.woozoo.quiz.quiz.port.QuizGenerationRequest;
 import com.woozoo.quiz.quiz.port.SourceChunk;
 import org.junit.jupiter.api.Test;
 
+import java.util.EnumSet;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -45,8 +46,10 @@ class QuizGenerationUserMessageTest {
                         new SourceChunk(2, "UDP는 비연결형이다.")),
                 QuizFormat.MULTIPLE_CHOICE, Difficulty.HARD, 10, mix(),
                 List.of(new AssignedConcept(1, "TCP 3-way handshake", "연결을 맺는 과정이다.",
-                                List.of(1), List.of(ConceptTag.RULE, ConceptTag.CONTRAST), 2),
-                        new AssignedConcept(2, "UDP", "비연결형 전송이다.", List.of(2), List.of(), 0)),
+                                List.of(1), List.of(ConceptTag.RULE, ConceptTag.CONTRAST), 2,
+                                EnumSet.of(CognitiveType.REMEMBER, CognitiveType.UNDERSTAND, CognitiveType.APPLY)),
+                        new AssignedConcept(2, "UDP", "비연결형 전송이다.", List.of(2), List.of(), 0,
+                                EnumSet.of(CognitiveType.REMEMBER))),
                 SourceScope.GROUNDED);
 
         assertThat(QuizGenerationUserMessage.from(request)).isEqualTo("""
@@ -58,11 +61,11 @@ class QuizGenerationUserMessageTest {
                 </conditions>
 
                 <concepts>
-                <concept no="1" chunkSeqs="1" tags="RULE,CONTRAST" questionCount="2">
+                <concept no="1" chunkSeqs="1" tags="RULE,CONTRAST" allowedTypes="REMEMBER,UNDERSTAND,APPLY" questionCount="2">
                 name: TCP 3-way handshake
                 description: 연결을 맺는 과정이다.
                 </concept>
-                <concept no="2" chunkSeqs="2" tags="없음" questionCount="0">
+                <concept no="2" chunkSeqs="2" tags="없음" allowedTypes="REMEMBER" questionCount="0">
                 name: UDP
                 description: 비연결형 전송이다.
                 </concept>
@@ -85,24 +88,26 @@ class QuizGenerationUserMessageTest {
     void 개념의_청크_번호를_쉼표로_잇는다() {
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(
                 List.of(new SourceChunk(1, "IP는 패킷을 전달한다.")), QuizFormat.OX, Difficulty.EASY, 5, Map.of(),
-                List.of(new AssignedConcept(1, "IP", "패킷 전달", List.of(1, 4, 7), List.of(ConceptTag.RULE), 0)),
+                List.of(new AssignedConcept(1, "IP", "패킷 전달", List.of(1, 4, 7), List.of(ConceptTag.RULE), 0,
+                        EnumSet.of(CognitiveType.REMEMBER, CognitiveType.APPLY))),
                 SourceScope.GROUNDED);
 
         assertThat(QuizGenerationUserMessage.from(request))
-                .contains("<concept no=\"1\" chunkSeqs=\"1,4,7\" tags=\"RULE\" questionCount=\"0\">");
+                .contains("<concept no=\"1\" chunkSeqs=\"1,4,7\" tags=\"RULE\" allowedTypes=\"REMEMBER,APPLY\" questionCount=\"0\">");
     }
 
-    // 약점 퀴즈는 개념 목록 대신 겨냥한 개념과 이미 낸 문제를 보낸다
+    // 약점 퀴즈는 개념 목록 대신 겨냥한 개념과 이미 낸 문제를 보낸다. 태그와 허용 유형은 겨냥한 개념의 것이다
     @Test
     void 겨냥한_개념이_있으면_개념_목록_대신_개념과_이미_낸_문제를_적는다() {
         QuizGenerationRequest request = QuizGenerationRequest.forWeakness(
                 List.of(new SourceChunk(1, "TCP는 연결 지향 프로토콜이다.")), QuizFormat.OX, Difficulty.NORMAL, 5, Map.of(),
-                new ConceptFocus("TCP 연결 과정", "연결을 맺는 과정이다.", List.of("TCP는 연결형인가?")));
+                new ConceptFocus("TCP 연결 과정", "연결을 맺는 과정이다.", List.of("TCP는 연결형인가?")),
+                List.of(ConceptTag.RULE), EnumSet.of(CognitiveType.REMEMBER, CognitiveType.APPLY));
 
         String message = QuizGenerationUserMessage.from(request);
 
         assertThat(message).doesNotContain("<concepts>").contains("""
-                <focus_concept>
+                <focus_concept tags="RULE" allowedTypes="REMEMBER,APPLY">
                 name: TCP 연결 과정
                 description: 연결을 맺는 과정이다.
                 </focus_concept>
@@ -119,7 +124,7 @@ class QuizGenerationUserMessageTest {
     void 이미_낸_문제가_없으면_없음이라고_적는다() {
         QuizGenerationRequest request = QuizGenerationRequest.forWeakness(
                 List.of(new SourceChunk(1, "IP는 패킷을 전달한다.")), QuizFormat.OX, Difficulty.NORMAL, 5, Map.of(),
-                new ConceptFocus("IP", "패킷 전달", List.of()));
+                new ConceptFocus("IP", "패킷 전달", List.of()), List.of(), EnumSet.of(CognitiveType.REMEMBER));
 
         assertThat(QuizGenerationUserMessage.from(request)).contains("""
                 <asked_questions>

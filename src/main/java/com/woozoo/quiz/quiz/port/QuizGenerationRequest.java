@@ -1,5 +1,6 @@
 package com.woozoo.quiz.quiz.port;
 
+import com.woozoo.quiz.concept.domain.ConceptTag;
 import com.woozoo.quiz.quiz.domain.CognitiveType;
 import com.woozoo.quiz.quiz.domain.Difficulty;
 import com.woozoo.quiz.quiz.domain.QuizFormat;
@@ -7,6 +8,7 @@ import com.woozoo.quiz.quiz.domain.SourceScope;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 // cognitiveTypeCounts 는 유형별로 만들 문제 수다. 합은 questionCount 와 같다.
 // assignedConcepts 는 생성기가 문제를 붙일 개념이다. 생성기는 개념을 만들지 않고 no 로 가리킨다.
@@ -34,13 +36,13 @@ public record QuizGenerationRequest (
 
     // 약점 퀴즈다. 겨냥한 개념 하나를 1번 배정 개념으로 만들어 담는다
     public static QuizGenerationRequest forWeakness(List<SourceChunk> chunks, QuizFormat format,
-                                                     Difficulty difficulty, int questionCount,
-                                                     Map<CognitiveType, Integer> cognitiveTypeCounts,
-                                                     ConceptFocus focus) {
+                                                    Difficulty difficulty, int questionCount,
+                                                    Map<CognitiveType, Integer> cognitiveTypeCounts,
+                                                    ConceptFocus focus, List<ConceptTag> tags, Set<CognitiveType> allowedTypes) {
         // 약점 퀴즈는 겨냥한 개념 하나로만 낸다. 그 개념을 1번으로 두고, 보낸 페이지를 모두 그 개념의 범위로 본다
         // HARD 여도 근거 문제로 낸다. 심화 프롬프트는 개념 하나로만 내는 방식을 아직 받쳐 주지 않는다
         AssignedConcept focusConcept = new AssignedConcept(1, focus.name(), focus.description(),
-                chunks.stream().map(SourceChunk::seq).toList(), List.of(), 0);
+                chunks.stream().map(SourceChunk::seq).toList(), tags, 0, allowedTypes);
         return new QuizGenerationRequest(chunks, format,
                 difficulty, questionCount,
                 cognitiveTypeCounts, List.of(focusConcept),

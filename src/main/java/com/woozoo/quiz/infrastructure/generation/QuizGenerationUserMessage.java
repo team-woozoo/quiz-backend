@@ -9,6 +9,7 @@ import com.woozoo.quiz.quiz.port.SourceChunk;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 // 요청마다 LLM 에 보낼 user 메시지를 만든다. 규칙은 system 프롬프트(prompts/quiz-generation-system.md)에 있고,
@@ -27,7 +28,7 @@ final class QuizGenerationUserMessage {
         if (request.focus() == null) {
             appendConcepts(message, request);
         } else {
-            appendFocus(message, request.focus());
+            appendFocus(message, request.focus(), request.assignedConcepts().getFirst());
         }
         appendMaterial(message, request);
         return message.toString();
@@ -55,14 +56,16 @@ final class QuizGenerationUserMessage {
                 .append('\n');
     }
 
-    // 생성기는 개념을 만들지 않고 이 목록의 no 로 가리킨다. 번호, 청크, 태그, 문제 수는 짧은 값이라 속성에 두고,
-    // 쉼표나 따옴표가 들어갈 수 있는 이름과 설명은 줄로 둔다. 값은 system 프롬프트가 설명한 이름 그대로 쓴다
+    // 생성기는 개념을 만들지 않고 이 목록의 no 로 가리킨다. 번호, 청크, 태그, 허용 유형, 문제 수는 짧은 값이라 속성에 두고,
+    // 쉼표나 따옴표가 들어갈 수 있는 이름과 설명은 줄로 둔다. 값은 system 프롬프트가 설명한 이름 그대로 쓴다.
+    // 허용 유형은 지킬 범위이고, 태그는 그 유형을 어떤 재료로 낼지 찾는 단서라 둘 다 보낸다
     private static void appendConcepts(StringBuilder message, QuizGenerationRequest request) {
         message.append("<concepts>\n");
         for (AssignedConcept concept : request.assignedConcepts()) {
             message.append("<concept no=\"").append(concept.no())
                     .append("\" chunkSeqs=\"").append(joined(concept.chunkSeqs()))
                     .append("\" tags=\"").append(tagsOf(concept.tags()))
+                    .append("\" allowedTypes=\"").append(typesOf(concept.allowedTypes()))
                     .append("\" questionCount=\"").append(concept.questionCount()).append("\">\n")
                     .append("name: ").append(concept.name()).append('\n')
                     .append("description: ").append(concept.description()).append('\n')
@@ -83,9 +86,16 @@ final class QuizGenerationUserMessage {
         return tags.stream().map(ConceptTag::name).collect(Collectors.joining(","));
     }
 
-    // 약점 퀴즈는 개념 하나로만 내고, 이미 낸 문제는 피할 목록으로 준다. 근거로 쓰지 않게 원문과 다른 태그에 둔다
-    private static void appendFocus(StringBuilder message, ConceptFocus focus) {
-        message.append("<focus_concept>\n")
+    // 허용 유형은 EnumSet 에서 와 유형 순서대로 나간다. 같은 요청이면 늘 같은 메시지가 된다
+    private static String typesOf(Set<CognitiveType> types) {
+        return types.stream().map(CognitiveType::name).collect(Collectors.joining(","));
+    }
+
+    // 약점 퀴즈는 개념 하나로만 내고, 이미 낸 문제는 피할 목록으로 준다. 근거로 쓰지 않게 원문과 다른 태그에 둔다.
+    // 태그와 허용 유형은 요청이 1번 배정 개념에 담은 값을 쓴다. 검증기도 같은 값으로 검사한다
+    private static void appendFocus(StringBuilder message, ConceptFocus focus, AssignedConcept focusConcept) {
+        message.append("<focus_concept tags=\"").append(tagsOf(focusConcept.tags()))
+                .append("\" allowedTypes=\"").append(typesOf(focusConcept.allowedTypes())).append("\">\n")
                 .append("name: ").append(focus.name()).append('\n')
                 .append("description: ").append(focus.description()).append('\n')
                 .append("</focus_concept>\n\n");

@@ -18,6 +18,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 
@@ -35,7 +36,8 @@ class GeneratedQuizValidatorTest {
 
     private final GeneratedQuizValidator validator = new GeneratedQuizValidator();
 
-    // 요청에 보낸 개념 하나와, 생성기가 그 개념으로 낸 문제들이다. 개념 번호는 넘긴 순서대로 1부터 매긴다
+    // 요청에 보낸 개념 하나와, 생성기가 그 개념으로 낸 문제들이다. 개념 번호는 넘긴 순서대로 1부터 매긴다.
+    // 허용 유형을 다루지 않는 테스트는 모든 유형을 허용해 다른 규칙만 보게 한다
     private record ConceptCase(String name, List<Integer> chunkSeqs, List<GeneratedQuestion> questions) {
     }
 
@@ -46,7 +48,8 @@ class GeneratedQuizValidatorTest {
     private static List<AssignedConcept> assignedOf(ConceptCase... cases) {
         List<AssignedConcept> assigned = new ArrayList<>();
         for (int i = 0; i < cases.length; i++) {
-            assigned.add(new AssignedConcept(i + 1, cases[i].name(), "설명", cases[i].chunkSeqs(), List.of(), 0));
+            assigned.add(new AssignedConcept(i + 1, cases[i].name(), "설명", cases[i].chunkSeqs(), List.of(), 0,
+                    EnumSet.allOf(CognitiveType.class)));
         }
         return assigned;
     }
@@ -218,6 +221,38 @@ class GeneratedQuizValidatorTest {
         assertThat(contentsOf(result)).containsExactly("정상");
     }
 
+    // 생성기가 개념의 태그로 정한 허용 범위를 벗어나면, 판정에 보내기 전에 버린다
+    @Test
+    void 개념이_허용하지_않는_유형의_문제는_버린다() {
+        AssignedConcept rememberOnly = new AssignedConcept(1, "TCP", "설명", List.of(1), List.of(), 0,
+                EnumSet.of(CognitiveType.REMEMBER));
+        QuizGenerationRequest request = QuizGenerationRequest.forNormal(CHUNKS, QuizFormat.OX, Difficulty.NORMAL,
+                10, Map.of(), List.of(rememberOnly), SourceScope.GROUNDED);
+
+        GeneratedQuiz result = validator.validate(request, new GeneratedQuiz(List.of(
+                withConceptNo(typedOx("기억", CognitiveType.REMEMBER), 1),
+                withConceptNo(typedOx("적용", CognitiveType.APPLY), 1))));
+
+        assertThat(contentsOf(result)).containsExactly("기억");
+    }
+
+    // 허용 범위는 개념마다 다르다. 같은 유형이라도 그 유형을 허용한 개념에 붙었을 때만 남는다
+    @Test
+    void 허용_유형은_문제가_가리킨_개념의_것으로_본다() {
+        AssignedConcept withRule = new AssignedConcept(1, "TCP", "설명", List.of(1), List.of(), 0,
+                EnumSet.of(CognitiveType.REMEMBER, CognitiveType.APPLY));
+        AssignedConcept withoutRule = new AssignedConcept(2, "UDP", "설명", List.of(1), List.of(), 0,
+                EnumSet.of(CognitiveType.REMEMBER));
+        QuizGenerationRequest request = QuizGenerationRequest.forNormal(CHUNKS, QuizFormat.OX, Difficulty.NORMAL,
+                10, Map.of(), List.of(withRule, withoutRule), SourceScope.GROUNDED);
+
+        GeneratedQuiz result = validator.validate(request, new GeneratedQuiz(List.of(
+                withConceptNo(typedOx("규칙 있는 개념", CognitiveType.APPLY), 1),
+                withConceptNo(typedOx("규칙 없는 개념", CognitiveType.APPLY), 2))));
+
+        assertThat(contentsOf(result)).containsExactly("규칙 있는 개념");
+    }
+
     // 개념의 페이지는 DB 에서 오지만, 원문을 대조하려면 이번에 보낸 청크여야 한다
     @Test
     void 근거_청크가_개념의_페이지라도_보내지_않은_청크면_버린다() {
@@ -327,7 +362,8 @@ class GeneratedQuizValidatorTest {
     @Test
     void 약점_퀴즈는_겨냥한_개념의_문제만_남긴다() {
         QuizGenerationRequest focused = QuizGenerationRequest.forWeakness(CHUNKS, QuizFormat.OX, Difficulty.NORMAL,
-                10, Map.of(), new ConceptFocus("TCP 연결", "설명", List.of()));
+                10, Map.of(), new ConceptFocus("TCP 연결", "설명", List.of()), List.of(),
+                EnumSet.of(CognitiveType.REMEMBER));
         GeneratedQuestion otherConcept = new GeneratedQuestion(2, "다른 개념", UDP_QUOTE,
                 CognitiveType.REMEMBER, "해설", oxOptions(), 2);
 

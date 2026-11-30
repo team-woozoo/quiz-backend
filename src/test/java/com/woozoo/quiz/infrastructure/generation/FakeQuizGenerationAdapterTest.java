@@ -13,6 +13,8 @@ import com.woozoo.quiz.quiz.port.SourceChunk;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import com.woozoo.quiz.quiz.domain.CognitiveType;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -34,7 +36,7 @@ class FakeQuizGenerationAdapterTest {
     private static List<AssignedConcept> conceptPerChunk(List<SourceChunk> chunks) {
         return chunks.stream()
                 .map(chunk -> new AssignedConcept(chunk.seq(), "개념 " + chunk.seq(), "설명",
-                        List.of(chunk.seq()), List.of(), 0))
+                        List.of(chunk.seq()), List.of(), 0, EnumSet.of(CognitiveType.REMEMBER)))
                 .toList();
     }
 
@@ -109,7 +111,8 @@ class FakeQuizGenerationAdapterTest {
     // 표지처럼 개념에 들지 않은 청크로는 문제를 내지 않는다
     @Test
     void 개념에_속하지_않은_청크는_건너뛴다() {
-        List<AssignedConcept> concepts = List.of(new AssignedConcept(1, "UDP", "설명", List.of(2), List.of(), 0));
+        List<AssignedConcept> concepts = List.of(new AssignedConcept(1, "UDP", "설명", List.of(2), List.of(), 0,
+                EnumSet.of(CognitiveType.REMEMBER)));
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(CHUNKS, QuizFormat.OX, Difficulty.NORMAL,
                 10, Map.of(), concepts, SourceScope.GROUNDED);
 
@@ -125,7 +128,7 @@ class FakeQuizGenerationAdapterTest {
     @Test
     void 약점_퀴즈는_모든_문제가_1번_개념을_가리킨다() {
         QuizGenerationRequest request = QuizGenerationRequest.forWeakness(CHUNKS, QuizFormat.OX, Difficulty.NORMAL,
-                10, Map.of(), new ConceptFocus("전송 계층", "설명", List.of()));
+                10, Map.of(), new ConceptFocus("전송 계층", "설명", List.of()), List.of(), EnumSet.of(CognitiveType.REMEMBER));
 
         GeneratedQuiz quiz = adapter.generateQuiz(request);
 

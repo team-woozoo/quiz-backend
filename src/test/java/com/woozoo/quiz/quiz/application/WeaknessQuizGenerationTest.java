@@ -5,6 +5,7 @@ import com.woozoo.quiz.SyncTaskExecutorConfiguration;
 import com.woozoo.quiz.TestcontainersConfiguration;
 import com.woozoo.quiz.auth.domain.NewUser;
 import com.woozoo.quiz.auth.persistence.UserRepository;
+import com.woozoo.quiz.concept.domain.ConceptTag;
 import com.woozoo.quiz.concept.persistence.MaterialConceptRepository;
 import com.woozoo.quiz.global.error.BusinessException;
 import com.woozoo.quiz.global.error.ErrorCode;
@@ -44,6 +45,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
@@ -96,10 +98,13 @@ class WeaknessQuizGenerationTest {
         List<StoredChunk> chunks = materialRepository.findChunks(materialId);
         chunkIdByPage = Map.of(1, chunks.get(0).id(), 3, chunks.get(1).id(), 4, chunks.get(2).id());
 
-        tcp = materialConceptRepository.save(materialId, "TCP 연결 과정", "연결을 맺고 끊는 과정", List.of());
+        // 두 개념 모두 기억, 이해, 적용을 허용해, 유형당 상한(2)이 문제 수를 막지 않게 한다
+        tcp = materialConceptRepository.save(materialId, "TCP 연결 과정", "연결을 맺고 끊는 과정",
+                List.of(ConceptTag.CONTRAST, ConceptTag.RULE));
         materialConceptRepository.linkChunk(tcp, chunkIdByPage.get(1));
         materialConceptRepository.linkChunk(tcp, chunkIdByPage.get(4));
-        udp = materialConceptRepository.save(materialId, "UDP 특징", "비연결형 전송", List.of());
+        udp = materialConceptRepository.save(materialId, "UDP 특징", "비연결형 전송",
+                List.of(ConceptTag.CONTRAST, ConceptTag.RULE));
         materialConceptRepository.linkChunk(udp, chunkIdByPage.get(3));
     }
 
@@ -157,6 +162,9 @@ class WeaknessQuizGenerationTest {
             assertThat(concept.no()).isEqualTo(1);
             assertThat(concept.name()).isEqualTo("TCP 연결 과정");
             assertThat(concept.chunkSeqs()).containsExactly(1, 2);
+            assertThat(concept.tags()).containsExactly(ConceptTag.CONTRAST, ConceptTag.RULE);
+            assertThat(concept.allowedTypes())
+                    .containsExactly(CognitiveType.REMEMBER, CognitiveType.UNDERSTAND, CognitiveType.APPLY);
         });
         assertThat(request.focus().name()).isEqualTo("TCP 연결 과정");
         assertThat(request.focus().description()).isEqualTo("연결을 맺고 끊는 과정");
@@ -175,7 +183,7 @@ class WeaknessQuizGenerationTest {
         assertThat(sent.getValue().scope()).isEqualTo(SourceScope.GROUNDED);
     }
 
-    // UDP 특징은 3쪽 한 장에만 나와, 같은 사실을 돌려 쓰지 않게 문제를 덜 내고 높은 유형부터 뺀다
+    // UDP 특징은 3쪽 한 장에만 나와, 같은 사실을 돌려 쓰지 않게 문제를 덜 내고 그 수를 허용 유형에 나눈다
     @Test
     void 페이지가_적은_개념은_페이지_수에_맞춰_문제를_덜_요청한다() {
         given(quizGenerationPort.generateQuiz(any())).willReturn(new GeneratedQuiz(List.of(
@@ -191,6 +199,23 @@ class WeaknessQuizGenerationTest {
                 CognitiveType.REMEMBER, CognitiveType.UNDERSTAND, CognitiveType.APPLY);
         assertThat(sent.getValue().cognitiveTypeCounts().values().stream().mapToInt(Integer::intValue).sum())
                 .isEqualTo(3);
+    }
+
+    // 태그가 없으면 기억만 허용하고, 한 유형에 몰리지 않게 유형당 상한에서 멈춘다. 그 합을 문제 수로 보낸다
+    @Test
+    void 태그_없는_개념은_기억만_유형당_상한까지_요청한다() {
+        long untagged = materialConceptRepository.save(materialId, "IP", "패킷 전달", List.of());
+        materialConceptRepository.linkChunk(untagged, chunkIdByPage.get(1));
+        materialConceptRepository.linkChunk(untagged, chunkIdByPage.get(4));
+        given(quizGenerationPort.generateQuiz(any())).willReturn(new GeneratedQuiz(List.of(
+                question("1쪽 문제", PAGE_1, 1))));
+
+        requestWeakness(untagged);
+
+        ArgumentCaptor<QuizGenerationRequest> sent = ArgumentCaptor.forClass(QuizGenerationRequest.class);
+        verify(quizGenerationPort).generateQuiz(sent.capture());
+        assertThat(sent.getValue().cognitiveTypeCounts()).containsExactly(entry(CognitiveType.REMEMBER, 2));
+        assertThat(sent.getValue().questionCount()).isEqualTo(2);
     }
 
     @Test
