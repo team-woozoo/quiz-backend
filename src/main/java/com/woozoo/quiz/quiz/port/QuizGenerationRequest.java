@@ -48,4 +48,21 @@ public record QuizGenerationRequest (
                 cognitiveTypeCounts, List.of(focusConcept),
                 focus, SourceScope.GROUNDED);
     }
+
+    // 유형별로 호출을 나눌 때 그 유형 하나만 내는 요청으로 좁힌다. 일반과 약점 퀴즈 모두 같은 규칙이라, 종류를 가르는
+    // focus 와 scope 는 그대로 넘긴다. 문제 수는 배분이 이미 정한 그 유형의 개수다.
+    // 나눠 보내는 쪽은 맵의 키로만 부르므로, 맵에 없는 유형은 잘못 부른 것으로 보고 막는다
+    public QuizGenerationRequest forType(CognitiveType type) {
+        Integer count = cognitiveTypeCounts.get(type);
+        if (count == null) {
+            throw new IllegalArgumentException("요청에 없는 유형: " + type);
+        }
+        // 그 유형을 허용하는 개념만 남긴다. 상한을 그 유형을 허용하는 개념 수로 세어 나누므로 개수가 있으면 개념도 하나 이상 남는다.
+        // 번호는 다시 매기지 않는다. 저장과 검증이 원래 요청의 번호로 개념을 찾는다
+        List<AssignedConcept> concepts = assignedConcepts.stream()
+                .filter(assignedConcept -> assignedConcept.allowedTypes().contains(type))
+                .toList();
+        return new QuizGenerationRequest(chunks, format, difficulty, count,
+                Map.of(type, count), concepts, focus, scope);
+    }
 }

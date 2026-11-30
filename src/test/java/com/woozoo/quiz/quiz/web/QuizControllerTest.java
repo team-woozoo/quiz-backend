@@ -86,7 +86,9 @@ class QuizControllerTest {
                 .andExpect(jsonPath("$.quizId").value(quizId))
                 .andExpect(jsonPath("$.format").value("OX"))
                 .andExpect(jsonPath("$.difficulty").value("NORMAL"))
-                .andExpect(jsonPath("$.questions.length()").value(2))
+                // 가짜 분석은 두 쪽에 개념을 하나씩 두고 기억, 이해, 적용을 허용한다. 유형마다 두 문제씩 따로 불러 여섯 문제가 오고,
+                // 가짜 판정이 다섯 번째 문제를 떨어뜨려 다섯 문제가 남는다
+                .andExpect(jsonPath("$.questions.length()").value(5))
                 .andExpect(jsonPath("$.questions[0].orderNo").value(1))
                 .andExpect(jsonPath("$.questions[0].sourceQuote").value("TCP is connection oriented"))
                 .andExpect(jsonPath("$.questions[0].sourcePageNo").value(1))
