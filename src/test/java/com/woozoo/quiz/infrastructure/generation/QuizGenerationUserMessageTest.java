@@ -36,11 +36,12 @@ class QuizGenerationUserMessageTest {
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(
                 List.of(new SourceChunk(1, "IP는 패킷을 전달한다.")), QuizFormat.OX, Difficulty.EASY, 5, Map.of(), List.of(), SourceScope.GROUNDED);
 
-        assertThat(QuizGenerationUserMessage.from(request)).doesNotContain("cognitiveTypes");
+        assertThat(QuizGenerationUserMessage.from(request).instructions()).doesNotContain("cognitiveTypes");
     }
 
+    // 자료는 앞 메시지에, 개념과 조건은 뒤 메시지에 둔다. 조건은 답 바로 앞인 뒤 메시지의 끝에 온다
     @Test
-    void 조건_배정_개념_청크를_태그로_나눠_적는다() {
+    void 자료와_개념_조건을_두_메시지로_나눠_적는다() {
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(
                 List.of(new SourceChunk(1, "TCP는 연결 지향 프로토콜이다.\n신뢰성 있는 전송을 보장한다."),
                         new SourceChunk(2, "UDP는 비연결형이다.")),
@@ -52,14 +53,20 @@ class QuizGenerationUserMessageTest {
                                 EnumSet.of(CognitiveType.REMEMBER))),
                 SourceScope.GROUNDED);
 
-        assertThat(QuizGenerationUserMessage.from(request)).isEqualTo("""
-                <conditions>
-                format: MULTIPLE_CHOICE
-                difficulty: HARD
-                questionCount: 10
-                cognitiveTypes: REMEMBER 2, UNDERSTAND 2, APPLY 3, ANALYZE 2, EVALUATE 1
-                </conditions>
+        QuizGenerationUserMessage.Parts parts = QuizGenerationUserMessage.from(request);
 
+        assertThat(parts.material()).isEqualTo("""
+                <material>
+                <chunk seq="1">
+                TCP는 연결 지향 프로토콜이다.
+                신뢰성 있는 전송을 보장한다.
+                </chunk>
+                <chunk seq="2">
+                UDP는 비연결형이다.
+                </chunk>
+                </material>
+                """);
+        assertThat(parts.instructions()).isEqualTo("""
                 <concepts>
                 <concept no="1" chunkSeqs="1" tags="RULE,CONTRAST" allowedTypes="REMEMBER,UNDERSTAND,APPLY" questionCount="2">
                 name: TCP 3-way handshake
@@ -71,16 +78,36 @@ class QuizGenerationUserMessageTest {
                 </concept>
                 </concepts>
 
-                <material>
-                <chunk seq="1">
-                TCP는 연결 지향 프로토콜이다.
-                신뢰성 있는 전송을 보장한다.
-                </chunk>
-                <chunk seq="2">
-                UDP는 비연결형이다.
-                </chunk>
-                </material>
+                <conditions>
+                format: MULTIPLE_CHOICE
+                difficulty: HARD
+                questionCount: 10
+                cognitiveTypes: REMEMBER 2, UNDERSTAND 2, APPLY 3, ANALYZE 2, EVALUATE 1
+                </conditions>
                 """);
+    }
+
+    // 몫마다 앞 메시지가 글자 그대로 같아야 그 앞부분을 캐시로 나눠 쓴다
+    @Test
+    void 유형별로_나눈_요청은_자료_메시지가_같고_뒤_메시지만_다르다() {
+        Map<CognitiveType, Integer> counts = new EnumMap<>(CognitiveType.class);
+        counts.put(CognitiveType.REMEMBER, 1);
+        counts.put(CognitiveType.APPLY, 1);
+        QuizGenerationRequest request = QuizGenerationRequest.forNormal(
+                List.of(new SourceChunk(1, "TCP는 연결 지향 프로토콜이다."), new SourceChunk(2, "UDP는 비연결형이다.")),
+                QuizFormat.MULTIPLE_CHOICE, Difficulty.NORMAL, 2, counts,
+                List.of(new AssignedConcept(1, "TCP", "연결 지향", List.of(1), List.of(ConceptTag.RULE), 0,
+                                EnumSet.of(CognitiveType.REMEMBER, CognitiveType.APPLY)),
+                        new AssignedConcept(2, "UDP", "비연결형", List.of(2), List.of(), 0,
+                                EnumSet.of(CognitiveType.REMEMBER))),
+                SourceScope.GROUNDED);
+
+        QuizGenerationUserMessage.Parts remember = QuizGenerationUserMessage.from(request.forType(CognitiveType.REMEMBER));
+        QuizGenerationUserMessage.Parts apply = QuizGenerationUserMessage.from(request.forType(CognitiveType.APPLY));
+
+        assertThat(remember.material()).isEqualTo(apply.material());
+        assertThat(remember.instructions()).isNotEqualTo(apply.instructions());
+        assertThat(apply.material()).doesNotContain("<concepts>", "<conditions>");
     }
 
     // 개념이 여러 청크에 걸치면 청크 번호를 쉼표로 잇는다
@@ -92,7 +119,7 @@ class QuizGenerationUserMessageTest {
                         EnumSet.of(CognitiveType.REMEMBER, CognitiveType.APPLY))),
                 SourceScope.GROUNDED);
 
-        assertThat(QuizGenerationUserMessage.from(request))
+        assertThat(QuizGenerationUserMessage.from(request).instructions())
                 .contains("<concept no=\"1\" chunkSeqs=\"1,4,7\" tags=\"RULE\" allowedTypes=\"REMEMBER,APPLY\" questionCount=\"0\">");
     }
 
@@ -104,9 +131,9 @@ class QuizGenerationUserMessageTest {
                 new ConceptFocus("TCP 연결 과정", "연결을 맺는 과정이다.", List.of("TCP는 연결형인가?")),
                 List.of(ConceptTag.RULE), EnumSet.of(CognitiveType.REMEMBER, CognitiveType.APPLY));
 
-        String message = QuizGenerationUserMessage.from(request);
+        String instructions = QuizGenerationUserMessage.from(request).instructions();
 
-        assertThat(message).doesNotContain("<concepts>").contains("""
+        assertThat(instructions).doesNotContain("<concepts>").contains("""
                 <focus_concept tags="RULE" allowedTypes="REMEMBER,APPLY">
                 name: TCP 연결 과정
                 description: 연결을 맺는 과정이다.
@@ -116,7 +143,7 @@ class QuizGenerationUserMessageTest {
                 - TCP는 연결형인가?
                 </asked_questions>
 
-                <material>
+                <conditions>
                 """);
     }
 
@@ -126,7 +153,7 @@ class QuizGenerationUserMessageTest {
                 List.of(new SourceChunk(1, "IP는 패킷을 전달한다.")), QuizFormat.OX, Difficulty.NORMAL, 5, Map.of(),
                 new ConceptFocus("IP", "패킷 전달", List.of()), List.of(), EnumSet.of(CognitiveType.REMEMBER));
 
-        assertThat(QuizGenerationUserMessage.from(request)).contains("""
+        assertThat(QuizGenerationUserMessage.from(request).instructions()).contains("""
                 <asked_questions>
                 없음
                 </asked_questions>
@@ -140,7 +167,7 @@ class QuizGenerationUserMessageTest {
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(
                 List.of(new SourceChunk(3, code)), QuizFormat.OX, Difficulty.NORMAL, 1, Map.of(), List.of(), SourceScope.GROUNDED);
 
-        assertThat(QuizGenerationUserMessage.from(request))
+        assertThat(QuizGenerationUserMessage.from(request).material())
                 .contains("<chunk seq=\"3\">\n" + code + "\n</chunk>");
     }
 }

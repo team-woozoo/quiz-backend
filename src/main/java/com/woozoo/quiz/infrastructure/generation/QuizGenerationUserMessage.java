@@ -13,7 +13,9 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 // 요청마다 LLM 에 보낼 user 메시지를 만든다. 규칙은 system 프롬프트(prompts/quiz-generation-system.md)에 있고,
-// 여기에는 이번 요청의 조건, 배정한 개념(약점 퀴즈면 겨냥한 개념과 이미 낸 문제), 강의 자료만 넣는다.
+// 여기에는 강의 자료와, 이번 요청의 개념(약점 퀴즈면 겨냥한 개념과 이미 낸 문제)과 조건만 넣는다.
+// 자료와 나머지를 다른 메시지로 나눈다. 유형마다 따로 부르는 몫들은 프롬프트와 자료가 같고 개념과 조건만 달라,
+// 같은 부분을 앞에 두어야 그 앞부분을 캐시로 나눠 쓸 수 있다.
 // 태그는 모델이 구획을 나눠 읽게 하는 표시일 뿐 XML 로 파싱하지 않는다. 그래서 원문을 이스케이프하지 않는다.
 // 이스케이프하면 모델이 바뀐 글자를 인용해 원문 대조에서 떨어진다
 final class QuizGenerationUserMessage {
@@ -22,16 +24,22 @@ final class QuizGenerationUserMessage {
     }
 
     // 문자열을 직접 이어 붙여 만든다. 템플릿 변수로 넘기면 강의 자료 속 { } 를 변수 자리로 읽어 실패한다
-    static String from(QuizGenerationRequest request) {
-        StringBuilder message = new StringBuilder();
-        appendConditions(message, request);
+    static Parts from(QuizGenerationRequest request) {
+        StringBuilder material = new StringBuilder();
+        appendMaterial(material, request);
+
+        StringBuilder instructions = new StringBuilder();
         if (request.focus() == null) {
-            appendConcepts(message, request);
+            appendConcepts(instructions, request);
         } else {
-            appendFocus(message, request.focus(), request.assignedConcepts().getFirst());
+            appendFocus(instructions, request.focus(), request.assignedConcepts().getFirst());
         }
-        appendMaterial(message, request);
-        return message.toString();
+        appendConditions(instructions, request);
+        return new Parts(material.toString(), instructions.toString());
+    }
+
+    // material 은 몫마다 같은 앞부분이고, instructions 는 몫마다 달라지는 뒷부분이다. 어댑터가 이 순서로 보낸다
+    record Parts(String material, String instructions) {
     }
 
     // 값은 enum 이름 그대로 쓴다. system 프롬프트가 같은 이름으로 규칙을 설명한다
@@ -41,10 +49,10 @@ final class QuizGenerationUserMessage {
                 .append("difficulty: ").append(request.difficulty().name()).append('\n')
                 .append("questionCount: ").append(request.questionCount()).append('\n');
         appendCognitiveTypes(message, request.cognitiveTypeCounts());
-        message.append("</conditions>\n\n");
+        message.append("</conditions>\n");
     }
 
-    // system 프롬프트 뒤쪽에 개수를 적었을 때는 모델이 지키지 않았다. 답을 쓰기 직전에 보는 이 자리에 둔다
+    // system 프롬프트 뒤쪽에 개수를 적었을 때는 모델이 지키지 않았다. 답을 쓰기 직전에 보는 메시지의 맨 끝에 둔다
     private static void appendCognitiveTypes(StringBuilder message, Map<CognitiveType, Integer> counts) {
         if (counts.isEmpty()) {
             return;
