@@ -28,6 +28,7 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.core.io.ClassPathResource;
 
 import java.time.Duration;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -88,6 +89,7 @@ class LlmQuizGenerationAdapterTest {
     }
 
     private static final int MAX_TOKENS = 1000;
+    private static final Duration WARMUP_TIMEOUT = Duration.ofSeconds(20);
 
     private static ChatResponse respond(String text) {
         return respond(text, 50);
@@ -107,7 +109,10 @@ class LlmQuizGenerationAdapterTest {
         return new LlmQuizGenerationAdapter(ChatClient.builder(chatModel),
                 new ClassPathResource("prompts/quiz-generation-system.md"),
                 new ClassPathResource("prompts/quiz-extended-generation-system.md"),
-                reasoningEffort, Duration.ofSeconds(300), MAX_TOKENS);
+                reasoningEffort, Duration.ofSeconds(300), MAX_TOKENS, WARMUP_TIMEOUT,
+                new ClassPathResource("prompts/types/understand.md"),
+                new ClassPathResource("prompts/types/analyze.md"),
+                new ClassPathResource("prompts/types/evaluate.md"));
     }
 
     @Test
@@ -124,18 +129,24 @@ class LlmQuizGenerationAdapterTest {
         });
     }
 
+    // 캐시 경계가 자료 메시지(1번)를 가리키므로 순서가 바뀌면 안 된다
     @Test
-    void system_프롬프트_파일과_조립한_user_메시지를_보낸다() {
+    void system_프롬프트_자료_개념과_조건을_차례로_보낸다() {
         StubChatModel chatModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
 
         adapterWith(chatModel).generateQuiz(REQUEST);
 
+        QuizGenerationUserMessage.Parts parts = QuizGenerationUserMessage.from(REQUEST);
         assertThat(chatModel.received.getInstructions())
                 .extracting(Message::getMessageType)
-                .containsExactly(MessageType.SYSTEM, MessageType.USER);
-        assertThat(chatModel.received.getSystemMessage().getText()).contains("학습용 퀴즈를 만드는 출제자");
-        assertThat(chatModel.received.getUserMessage().getText())
-                .isEqualTo(QuizGenerationUserMessage.from(REQUEST));
+                .containsExactly(MessageType.SYSTEM, MessageType.USER, MessageType.USER);
+        assertThat(chatModel.received.getInstructions())
+                .extracting(Message::getText)
+                .satisfies(texts -> {
+                    assertThat(texts.get(0)).contains("학습용 퀴즈를 만드는 출제자");
+                    assertThat(texts.get(1)).isEqualTo(parts.material());
+                    assertThat(texts.get(2)).isEqualTo(parts.instructions());
+                });
     }
 
     @Test
@@ -180,6 +191,148 @@ class LlmQuizGenerationAdapterTest {
 
         assertThat(chatModel.received.getOptions()).isInstanceOfSatisfying(OpenAiChatOptions.class,
                 options -> assertThat(options.getReasoningEffort()).isEqualTo("high"));
+    }
+
+    private static QuizGenerationRequest requestWithCounts(Map<CognitiveType, Integer> counts) {
+        return QuizGenerationRequest.forNormal(
+                List.of(new SourceChunk(1, "TCP는 연결 지향 프로토콜이다.")),
+                QuizFormat.OX, Difficulty.NORMAL, counts.values().stream().mapToInt(Integer::intValue).sum(), counts,
+                List.of(new AssignedConcept(1, "TCP", "연결 지향 프로토콜이다.", List.of(1), List.of(), 0,
+                        EnumSet.allOf(CognitiveType.class))), SourceScope.GROUNDED);
+    }
+
+    private static String instructionsSent(StubChatModel chatModel) {
+        return chatModel.received.getInstructions().get(2).getText();
+    }
+
+    // 이해만 내는 몫에는 이해 지시를 개념과 조건 뒤, 메시지 맨 끝에 붙인다. 자료 메시지는 그대로라 캐시도 그대로다
+    @Test
+    void 이해만_내는_몫에는_이해_지시를_개념과_조건_뒤에_붙인다() {
+        StubChatModel chatModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
+        QuizGenerationRequest request = requestWithCounts(Map.of(CognitiveType.UNDERSTAND, 2));
+
+        adapterWith(chatModel).generateQuiz(request);
+
+        QuizGenerationUserMessage.Parts parts = QuizGenerationUserMessage.from(request);
+        assertThat(instructionsSent(chatModel))
+                .startsWith(parts.instructions() + "\n<type_rules>\n이 호출은 UNDERSTAND 문제만 낸다.")
+                .endsWith("</type_rules>\n");
+        assertThat(chatModel.received.getInstructions().get(1).getText()).isEqualTo(parts.material());
+    }
+
+    @Test
+    void 분석과_평가만_내는_몫에도_그_유형의_지시를_붙인다() {
+        StubChatModel analyzeModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
+        StubChatModel evaluateModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
+
+        adapterWith(analyzeModel).generateQuiz(requestWithCounts(Map.of(CognitiveType.ANALYZE, 1)));
+        adapterWith(evaluateModel).generateQuiz(requestWithCounts(Map.of(CognitiveType.EVALUATE, 1)));
+
+        assertThat(instructionsSent(analyzeModel)).contains("<type_rules>\n이 호출은 ANALYZE 문제만 낸다.");
+        assertThat(instructionsSent(evaluateModel)).contains("<type_rules>\n이 호출은 EVALUATE 문제만 낸다.");
+    }
+
+    @Test
+    void 지시가_없는_유형의_몫에는_붙이지_않는다() {
+        StubChatModel chatModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
+        QuizGenerationRequest request = requestWithCounts(Map.of(CognitiveType.APPLY, 2));
+
+        adapterWith(chatModel).generateQuiz(request);
+
+        assertThat(instructionsSent(chatModel)).isEqualTo(QuizGenerationUserMessage.from(request).instructions());
+    }
+
+    // 나누지 않은 요청은 여러 유형을 함께 내므로 한 유형의 지시를 붙이지 않는다
+    @Test
+    void 여러_유형을_함께_내는_요청에는_붙이지_않는다() {
+        StubChatModel chatModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
+        Map<CognitiveType, Integer> counts = new EnumMap<>(CognitiveType.class);
+        counts.put(CognitiveType.REMEMBER, 1);
+        counts.put(CognitiveType.UNDERSTAND, 1);
+        QuizGenerationRequest request = requestWithCounts(counts);
+
+        adapterWith(chatModel).generateQuiz(request);
+
+        assertThat(instructionsSent(chatModel)).doesNotContain("<type_rules>");
+    }
+
+    // 게이트웨이(LiteLLM)가 두 번째 메시지(자료)에 캐시 표시를 붙이게 한다
+    @Test
+    void 생성_호출에_자료까지_캐시하라는_표시를_담는다() {
+        StubChatModel chatModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
+
+        adapterWith(chatModel).generateQuiz(REQUEST);
+
+        assertThat(chatModel.received.getOptions()).isInstanceOfSatisfying(OpenAiChatOptions.class,
+                options -> assertThat(options.getExtraBody()).isEqualTo(Map.of("cache_control_injection_points",
+                        List.of(Map.of("location", "message", "index", 1)))));
+    }
+
+    // 생성 호출과 앞부분(프롬프트와 자료)이 글자 그대로 같아야 몫들이 예열한 캐시를 읽는다
+    @Test
+    void 예열은_생성_호출과_같은_프롬프트와_자료를_보내고_세_번째_메시지만_다르다() {
+        StubChatModel chatModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
+        LlmQuizGenerationAdapter adapter = adapterWith(chatModel);
+
+        adapter.generateQuiz(REQUEST);
+        List<Message> generation = chatModel.received.getInstructions();
+        adapter.warmup(REQUEST);
+        List<Message> warmup = chatModel.received.getInstructions();
+
+        assertThat(warmup).extracting(Message::getMessageType)
+                .containsExactly(MessageType.SYSTEM, MessageType.USER, MessageType.USER);
+        assertThat(warmup.get(0).getText()).isEqualTo(generation.get(0).getText());
+        assertThat(warmup.get(1).getText()).isEqualTo(generation.get(1).getText());
+        assertThat(warmup.get(2).getText()).isNotEqualTo(generation.get(2).getText());
+    }
+
+    // 출력은 1토큰으로 막고, 몫들이 기다리므로 짧은 타임아웃을 쓴다. 캐시 표시도 빠지지 않아야 한다
+    @Test
+    void 예열은_출력_1토큰과_예열_타임아웃과_캐시_표시로_보낸다() {
+        StubChatModel chatModel = new StubChatModel(prompt -> respond("", 1));
+
+        adapterWith(chatModel).warmup(REQUEST);
+
+        assertThat(chatModel.received.getOptions()).isInstanceOfSatisfying(OpenAiChatOptions.class, options -> {
+            assertThat(options.getMaxTokens()).isEqualTo(1);
+            assertThat(options.getTimeout()).isEqualTo(WARMUP_TIMEOUT);
+            assertThat(options.getExtraBody()).containsKey("cache_control_injection_points");
+        });
+    }
+
+    // 게이트웨이가 응답 형식의 스키마를 도구 정의로 바꿔 프롬프트보다 앞에 둔다. 스키마가 다르거나 없으면
+    // 캐시할 앞부분이 맨 처음부터 달라져, 몫들이 예열한 캐시를 읽지 못한다
+    @Test
+    void 예열은_생성_호출과_같은_응답_형식을_보낸다() {
+        StubChatModel chatModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
+        LlmQuizGenerationAdapter adapter = adapterWith(chatModel);
+
+        adapter.generateQuiz(REQUEST);
+        OpenAiChatModel.ResponseFormat generation = ((OpenAiChatOptions) chatModel.received.getOptions()).getResponseFormat();
+        adapter.warmup(REQUEST);
+        OpenAiChatModel.ResponseFormat warmup = ((OpenAiChatOptions) chatModel.received.getOptions()).getResponseFormat();
+
+        assertThat(warmup).isNotNull();
+        assertThat(warmup.getType()).isEqualTo(generation.getType());
+        assertThat(warmup.getJsonSchema()).isEqualTo(generation.getJsonSchema());
+    }
+
+    // 1토큰 응답은 JSON 이 될 수 없다. 해석하지 못해도 예열은 성공으로 끝나야 한다
+    @Test
+    void 예열의_1토큰_응답을_해석하지_못해도_예외를_던지지_않는다() {
+        StubChatModel chatModel = new StubChatModel(prompt -> respond("{", 1));
+
+        adapterWith(chatModel).warmup(REQUEST);
+    }
+
+    // 예열이 실패해도 몫들은 캐시 없이 가면 되므로 생성을 막지 않는다
+    @Test
+    void 예열이_실패해도_예외를_던지지_않는다() {
+        StubChatModel chatModel = new StubChatModel(prompt -> {
+            throw new IllegalStateException("게이트웨이 오류");
+        });
+
+        adapterWith(chatModel).warmup(REQUEST);
     }
 
     // 비워 두면 게이트웨이의 기본값을 쓴다
@@ -245,9 +398,20 @@ class LlmQuizGenerationAdapterTest {
         assertThatThrownBy(() -> adapter.generateQuiz(REQUEST)).isInstanceOf(QuizGenerationException.class);
     }
 
+    // 근거가 없으면 내지 말라는 지시를 따른 응답이다. 잘린 응답({})과 달리 목록이 있어 실패로 보지 않는다
     @Test
-    void 문제_목록이_비어_있으면_QuizGenerationException_이다() {
-        LlmQuizGenerationAdapter adapter = adapterWith(new StubChatModel(prompt -> respond("{\"questions\": []}")));
+    void 문제_목록이_빈_채로_끝까지_오면_문제가_없는_결과로_돌려준다() {
+        GeneratedQuiz quiz = adapterWith(new StubChatModel(prompt -> respond("{\"questions\": []}")))
+                .generateQuiz(REQUEST);
+
+        assertThat(quiz.questions()).isEmpty();
+    }
+
+    // 빈 목록이어도 출력이 상한에 닿았으면 끝까지 썼는지 알 수 없어 실패로 본다
+    @Test
+    void 문제_목록이_비어도_출력이_상한에_닿으면_QuizGenerationException_이다() {
+        LlmQuizGenerationAdapter adapter = adapterWith(
+                new StubChatModel(prompt -> respond("{\"questions\": []}", MAX_TOKENS)));
 
         assertThatThrownBy(() -> adapter.generateQuiz(REQUEST)).isInstanceOf(QuizGenerationException.class);
     }

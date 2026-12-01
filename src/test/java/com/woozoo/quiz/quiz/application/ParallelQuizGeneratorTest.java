@@ -219,6 +219,104 @@ class ParallelQuizGeneratorTest {
         assertThat(generator.generate(request()).questions()).hasSize(6);
     }
 
+    // 예열과 몫 호출을 일어난 순서대로 적는 가짜 생성기
+    static class RecordingPort implements QuizGenerationPort {
+        final Queue<String> calls = new ConcurrentLinkedQueue<>();
+
+        @Override
+        public GeneratedQuiz generateQuiz(QuizGenerationRequest typed) {
+            calls.add(typeOf(typed).name());
+            return answer(typed);
+        }
+
+        @Override
+        public void warmup(QuizGenerationRequest request) {
+            calls.add("warmup");
+        }
+    }
+
+    // 몫들이 동시에 출발하면 아무도 캐시를 읽지 못해, 예열은 몫보다 먼저 끝나야 한다
+    @Test
+    void 몫이_여럿이면_몫을_보내기_전에_한_번_예열한다() {
+        RecordingPort port = new RecordingPort();
+
+        generatorOf(port, 5, Duration.ofSeconds(5)).generate(request());
+
+        assertThat(port.calls).hasSize(4);
+        assertThat(port.calls.peek()).isEqualTo("warmup");
+        assertThat(port.calls).filteredOn("warmup"::equals).hasSize(1);
+    }
+
+    @Test
+    void 몫이_하나면_나눠_쓸_상대가_없어_예열하지_않는다() {
+        RecordingPort port = new RecordingPort();
+        Map<CognitiveType, Integer> counts = new EnumMap<>(CognitiveType.class);
+        counts.put(CognitiveType.REMEMBER, 2);
+        AssignedConcept concept = new AssignedConcept(1, "TCP", "연결 지향 전송이다.", List.of(1), List.of(), 0,
+                EnumSet.of(CognitiveType.REMEMBER));
+        QuizGenerationRequest single = QuizGenerationRequest.forNormal(List.of(new SourceChunk(1, "TCP는 연결 지향 프로토콜이다.")),
+                QuizFormat.MULTIPLE_CHOICE, Difficulty.NORMAL, 2, counts, List.of(concept), SourceScope.GROUNDED);
+
+        generatorOf(port, 5, Duration.ofSeconds(5)).generate(single);
+
+        assertThat(port.calls).containsExactly("REMEMBER");
+    }
+
+    // 예열도 허가를 받고 돌려준다. 허가가 하나뿐이어도 예열 뒤에 몫들이 차례로 나간다
+    @Test
+    void 허가가_하나여도_예열_뒤에_몫들이_나간다() {
+        RecordingPort port = new RecordingPort();
+
+        GeneratedQuiz quiz = generatorOf(port, 1, Duration.ofSeconds(5)).generate(request());
+
+        assertThat(quiz.questions()).hasSize(6);
+        assertThat(port.calls.peek()).isEqualTo("warmup");
+    }
+
+    private static GeneratedQuestion question(int conceptNo, int chunkSeq, CognitiveType type) {
+        return new GeneratedQuestion(conceptNo, "문제", "인용", type, "해설", List.of(), chunkSeq);
+    }
+
+    // 개념 1 은 기억과 이해가 같은 쪽으로, 개념 2 는 기억과 적용이 다른 쪽으로 냈다. 개념 3 은 한 몫만 썼다
+    @Test
+    void 몫끼리_같은_개념과_같은_개념의_같은_쪽을_따로_센다() {
+        Map<CognitiveType, GeneratedQuiz> parts = new EnumMap<>(CognitiveType.class);
+        parts.put(CognitiveType.REMEMBER, new GeneratedQuiz(List.of(
+                question(1, 4, CognitiveType.REMEMBER), question(2, 5, CognitiveType.REMEMBER))));
+        parts.put(CognitiveType.UNDERSTAND, new GeneratedQuiz(List.of(question(1, 4, CognitiveType.UNDERSTAND))));
+        parts.put(CognitiveType.APPLY, new GeneratedQuiz(List.of(
+                question(2, 6, CognitiveType.APPLY), question(3, 7, CognitiveType.APPLY))));
+
+        assertThat(ParallelQuizGenerator.overlaps(parts))
+                .isEqualTo("같은 개념 2건, 같은 개념·같은 쪽 1건 [개념 1 쪽 4: REMEMBER,UNDERSTAND]");
+    }
+
+    // 몫이 요청과 다른 유형으로 낸 문제는 괄호로 보이고, 돌아오지 않은 몫은 실패로 적는다
+    @Test
+    void 요약은_몫마다_요청한_수와_다른_이름표와_실패를_적는다() {
+        Map<CognitiveType, Integer> requested = new EnumMap<>(CognitiveType.class);
+        requested.put(CognitiveType.REMEMBER, 2);
+        requested.put(CognitiveType.UNDERSTAND, 1);
+        requested.put(CognitiveType.EVALUATE, 2);
+        Map<CognitiveType, GeneratedQuiz> parts = new EnumMap<>(CognitiveType.class);
+        parts.put(CognitiveType.REMEMBER, new GeneratedQuiz(List.of(
+                question(1, 4, CognitiveType.REMEMBER), question(2, 5, CognitiveType.REMEMBER))));
+        parts.put(CognitiveType.EVALUATE, new GeneratedQuiz(List.of(question(3, 6, CognitiveType.UNDERSTAND))));
+
+        assertThat(ParallelQuizGenerator.summary(requested, parts))
+                .isEqualTo("REMEMBER 2/2, UNDERSTAND 실패, EVALUATE 1/2 (UNDERSTAND 1)");
+    }
+
+    // 같은 몫 안에서 한 개념을 두 번 쓴 것은 호출끼리의 겹침이 아니다
+    @Test
+    void 같은_몫_안에서_같은_개념을_쓴_것은_세지_않는다() {
+        Map<CognitiveType, GeneratedQuiz> parts = new EnumMap<>(CognitiveType.class);
+        parts.put(CognitiveType.APPLY, new GeneratedQuiz(List.of(
+                question(1, 4, CognitiveType.APPLY), question(1, 4, CognitiveType.APPLY))));
+
+        assertThat(ParallelQuizGenerator.overlaps(parts)).isEqualTo("같은 개념 0건, 같은 개념·같은 쪽 0건");
+    }
+
     @Test
     void 몫이_성공했는데_문제가_없으면_실패가_아니라_빈_결과다() {
         GeneratedQuiz quiz = generatorOf(typed -> new GeneratedQuiz(List.of()), 5, Duration.ofSeconds(5))

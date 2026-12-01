@@ -63,6 +63,8 @@ public class QuizGenerationWorker {
     private final ApplicationEventPublisher eventPublisher;
     private final QuestionTypeJudger questionTypeJudger;
     private final boolean extendedEnabled;
+    // 태그와 상관없이 모든 개념이 허용하는 유형. 개념 여럿을 엮어야 나오는 유형을 태그로 막지 않는지 시험할 때 쓴다
+    private final Set<CognitiveType> openTypes;
 
     public QuizGenerationWorker(GenerationJobRepository generationJobRepository,
                                 MaterialRepository materialRepository,
@@ -83,7 +85,8 @@ public class QuizGenerationWorker {
                                 @Value("${quiz.generation.weakness.asked-question-limit}") int askedQuestionLimit,
                                 @Value("${quiz.generation.weakness.questions-per-page}") int weaknessQuestionsPerPage,
                                 ApplicationEventPublisher eventPublisher, QuestionTypeJudger questionTypeJudger,
-                                @Value("${quiz.generation.extended.enabled}") boolean extendedEnabled) {
+                                @Value("${quiz.generation.extended.enabled}") boolean extendedEnabled,
+                                @Value("${quiz.generation.open-types:}") String openTypes) {
         this.generationJobRepository = generationJobRepository;
         this.materialRepository = materialRepository;
         this.materialConceptRepository = materialConceptRepository;
@@ -108,6 +111,18 @@ public class QuizGenerationWorker {
         this.eventPublisher = eventPublisher;
         this.questionTypeJudger = questionTypeJudger;
         this.extendedEnabled = extendedEnabled;
+        this.openTypes = typesOf(openTypes);
+    }
+
+    // 쉼표로 나눈 유형 이름이다. 비어 있으면 열어 둔 유형이 없다
+    private static Set<CognitiveType> typesOf(String names) {
+        Set<CognitiveType> types = EnumSet.noneOf(CognitiveType.class);
+        for (String name : names.split(",")) {
+            if (!name.isBlank()) {
+                types.add(CognitiveType.valueOf(name.strip()));
+            }
+        }
+        return Collections.unmodifiableSet(types);
     }
 
     // 트랜잭션은 QuizWriter 의 저장에만 있다. 수십 초 걸리는 AI 호출 동안 DB 연결을 잡아 두지 않으려는 것이다
@@ -153,6 +168,9 @@ public class QuizGenerationWorker {
         for (MaterialConcept concept : concepts) {
             List<ConceptTag> conceptTags = concept.tags();
             Set<CognitiveType> allowedTypes = AllowedCognitiveTypes.of(conceptTags);
+            // 열어 둔 유형은 모든 개념이 허용한다. 그러면 상한이 개념 수만큼 잡히고, 그 유형의 몫에 모든 개념이 가며,
+            // 검증기도 어느 개념에 붙은 문제든 받는다. 태그는 개념 하나 안의 재료만 보아 개념을 엮는 문제를 막을 수 있어서다
+            allowedTypes.addAll(openTypes);
             // 한 번 호출로 내서 요청의 범위가 하나다. 심화 프롬프트는 기억과 이해를 내지 않아 그 유형을 뺀다.
             // 유형별로 호출을 나눠 기억과 이해를 근거 문제로 따로 내게 되면 이 거르기는 지운다
             if (scope == SourceScope.EXTENDED) {
