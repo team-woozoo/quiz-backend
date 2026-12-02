@@ -35,7 +35,7 @@ class LlmQuestionTypeJudgeAdapterTest {
                     "TCP는 연결 지향 프로토콜이다.\n신뢰성 있는 전송을 보장한다."));
 
     private static final String VERDICTS_JSON = """
-            {"verdicts": [{"index": 3, "reason": "원문의 사실 하나로 풀린다.", "cognitiveType": "REMEMBER"}]}
+            {"verdicts": [{"index": 3, "contentHead": "TCP는 어떤 프로토콜인가?", "reason": "원문의 사실 하나로 풀린다.", "cognitiveType": "REMEMBER"}]}
             """;
 
     // ChatClient 는 모델의 getOptions() 가 구조화 출력을 지원하는 옵션일 때만 스키마를 response_format 으로 보낸다
@@ -88,7 +88,7 @@ class LlmQuestionTypeJudgeAdapterTest {
                 .judge(QUESTIONS);
 
         assertThat(judged).containsExactly(
-                new JudgedQuestionType(3, "원문의 사실 하나로 풀린다.", CognitiveType.REMEMBER));
+                new JudgedQuestionType(3, "TCP는 어떤 프로토콜인가?", "원문의 사실 하나로 풀린다.", CognitiveType.REMEMBER));
     }
 
     @Test
@@ -138,7 +138,22 @@ class LlmQuestionTypeJudgeAdapterTest {
         assertThat(chatModel.received.getOptions()).isInstanceOfSatisfying(OpenAiChatOptions.class, options -> {
             assertThat(options.getResponseFormat().getType()).isEqualTo(OpenAiChatModel.ResponseFormat.Type.JSON_SCHEMA);
             assertThat(options.getResponseFormat().getJsonSchema())
-                    .contains("\"verdicts\"", "\"index\"", "\"reason\"", "\"cognitiveType\"");
+                    .contains("\"verdicts\"", "\"index\"", "\"contentHead\"", "\"reason\"", "\"cognitiveType\"");
+        });
+    }
+
+    // 모델은 스키마의 속성 순서대로 쓴다. 문제 첫머리를 이유보다 먼저 옮겨야, 그 문제를 두고 이유를 쓴다
+    @Test
+    void 판정_스키마는_번호_첫머리_이유_유형_순서다() {
+        StubChatModel chatModel = new StubChatModel(prompt -> respond(VERDICTS_JSON));
+
+        adapterWith(chatModel).judge(QUESTIONS);
+
+        assertThat(chatModel.received.getOptions()).isInstanceOfSatisfying(OpenAiChatOptions.class, options -> {
+            String schema = options.getResponseFormat().getJsonSchema();
+            assertThat(schema.indexOf("\"index\"")).isLessThan(schema.indexOf("\"contentHead\""));
+            assertThat(schema.indexOf("\"contentHead\"")).isLessThan(schema.indexOf("\"reason\""));
+            assertThat(schema.indexOf("\"reason\"")).isLessThan(schema.indexOf("\"cognitiveType\""));
         });
     }
 

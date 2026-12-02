@@ -12,10 +12,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 // 생성기가 붙인 유형을 다른 모델의 판정과 견준다. 유형이 틀리면 약점 분석이 틀린 진단을 내려서,
@@ -23,6 +24,8 @@ import java.util.stream.Collectors;
 @Component
 @Slf4j
 public class QuestionTypeJudger {
+
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     private final QuestionTypeJudgePort questionTypeJudgePort;
 
@@ -38,7 +41,7 @@ public class QuestionTypeJudger {
             return quiz;
         }
         try {
-            return filterMatched(quiz, questionTypeJudgePort.judge(questions));
+            return filterMatched(quiz, resolve(questions, questionTypeJudgePort.judge(questions)));
         } catch (QuestionTypeJudgeException e) {
             log.warn("유형 판정에 실패해 생성된 유형으로 저장한다", e);
             return quiz;
@@ -63,14 +66,67 @@ public class QuestionTypeJudger {
         return questions;
     }
 
-    // 모델은 판정을 빠뜨리거나 순서를 바꿀 수 있어, 응답의 위치가 아니라 번호로 문제를 찾는다.
+    // 모델은 판정을 빠뜨리거나 순서를 바꿀 수 있어, 응답의 위치가 아니라 문제로 판정을 찾는다.
+    // 번호만 믿으면 안 된다. 모델이 한 문제를 판정하고 옆 문제의 번호를 적은 적이 있다(이유와 유형은 한 문제의 것인데 번호만
+    // 틀렸다). 번호와 따로, 모델이 판정하며 옮겨 적은 문제 첫머리(contentHead)로 그 판정이 실제로 어느 문제의 것인지 정한다
+    private Resolved resolve(List<QuestionToJudgeType> questions, List<JudgedQuestionType> verdicts) {
+        Map<Integer, List<JudgedQuestionType>> verdictsByIndex = new HashMap<>();
+        int moved = 0;
+        int dropped = 0;
+        for (JudgedQuestionType verdict : verdicts) {
+            Integer index = indexOf(verdict, questions);
+            if (index == null) {
+                dropped++;
+                continue;
+            }
+            if (index != verdict.index()) {
+                moved++;
+                log.debug("판정을 옮겨 붙임: 적힌 번호 {} -> 첫머리가 맞는 번호 {}\n첫머리: {}\n이유: {}",
+                        verdict.index(), index, verdict.contentHead(), verdict.reason());
+            }
+            verdictsByIndex.computeIfAbsent(index, key -> new ArrayList<>()).add(verdict);
+        }
+        // 두 판정이 한 문제를 가리키면 어느 쪽이 그 문제의 판정인지 알 수 없어, 그 문제는 판정이 없는 것으로 본다
+        Map<Integer, JudgedQuestionType> judgedByIndex = new HashMap<>();
+        int conflicted = 0;
+        for (Map.Entry<Integer, List<JudgedQuestionType>> entry : verdictsByIndex.entrySet()) {
+            if (entry.getValue().size() == 1) {
+                judgedByIndex.put(entry.getKey(), entry.getValue().getFirst());
+            } else {
+                conflicted++;
+            }
+        }
+        return new Resolved(judgedByIndex, moved, dropped, conflicted);
+    }
+
+    // 첫머리로 시작하는 문제를 후보로 모은다. 적힌 번호의 문제가 후보에 있으면 그 번호를 믿는다. 첫머리가 여러 문제와
+    // 겹칠 때도 여기로 온다. 적힌 번호가 후보에 없을 때는 후보가 하나여야 그 문제로 옮겨 붙이고, 없거나 여럿이면 버린다.
+    // 첫머리가 비어 있으면 대조할 것이 없어 번호만 믿는다. 빈 첫머리는 모든 문제와 맞아 엉뚱한 문제로 옮겨 붙을 수 있다
+    private static Integer indexOf(JudgedQuestionType verdict, List<QuestionToJudgeType> questions) {
+        String head = normalized(verdict.contentHead());
+        if (head.isEmpty()) {
+            return questions.stream().anyMatch(question -> question.index() == verdict.index()) ? verdict.index() : null;
+        }
+        List<Integer> candidates = questions.stream()
+                .filter(question -> normalized(question.content()).startsWith(head))
+                .map(QuestionToJudgeType::index)
+                .toList();
+        if (candidates.contains(verdict.index())) {
+            return verdict.index();
+        }
+        return candidates.size() == 1 ? candidates.getFirst() : null;
+    }
+
+    // 모델이 옮겨 적으며 줄바꿈이나 여러 칸 공백을 한 칸으로 바꿀 수 있어, 양쪽 모두 공백을 한 칸으로 줄여 비교한다
+    private static String normalized(String text) {
+        return text == null ? "" : WHITESPACE.matcher(text).replaceAll(" ").strip();
+    }
+
     // 판정이 없는 문제는 일치를 확인할 수 없어 뺀다. 문제가 다 빠진 개념은 저장하지 않는다.
     // 일치만 남기는 정책이 맞는지 판단하려고 생성 유형과 판정 유형의 조합별 개수를 남긴다. 강의 내용은 남기지 않는다.
     // 어느 쪽 유형이 맞는지 사람이 보려면 문제와 이유가 필요해, 강의 내용이 든 불일치 내용은 debug 로만 남긴다
-    private GeneratedQuiz filterMatched(GeneratedQuiz quiz, List<JudgedQuestionType> judgedQuestions) {
-        Map<Integer, JudgedQuestionType> judgedByIndex = judgedQuestions.stream()
-                .collect(Collectors.toMap(JudgedQuestionType::index, Function.identity(),
-                        (first, second) -> first));
+    private GeneratedQuiz filterMatched(GeneratedQuiz quiz, Resolved resolved) {
+        Map<Integer, JudgedQuestionType> judgedByIndex = resolved.judgedByIndex();
 
         List<GeneratedQuestion> matchedQuestions = new ArrayList<>();
         Map<String, Integer> typePairs = new TreeMap<>();
@@ -91,7 +147,12 @@ public class QuestionTypeJudger {
                         question.sourceQuote(), judged == null ? null : judged.reason());
             }
         }
-        log.info("유형 판정 결과: 보낸 문제 {}개, 남긴 문제 {}개, 생성 유형->판정 유형 {}", index, matchedCount, typePairs);
+        log.info("유형 판정 결과: 보낸 문제 {}개, 남긴 문제 {}개, 생성 유형->판정 유형 {}, 옮겨 붙인 판정 {}개, 버린 판정 {}개, 판정이 겹친 문제 {}개",
+                index, matchedCount, typePairs, resolved.moved(), resolved.dropped(), resolved.conflicted());
         return new GeneratedQuiz(matchedQuestions);
+    }
+
+    // 문제 번호마다 그 문제의 판정과, 짝을 맞추며 옮기거나 버린 수
+    private record Resolved(Map<Integer, JudgedQuestionType> judgedByIndex, int moved, int dropped, int conflicted) {
     }
 }

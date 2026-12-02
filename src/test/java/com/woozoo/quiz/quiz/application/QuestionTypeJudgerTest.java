@@ -44,8 +44,13 @@ class QuestionTypeJudgerTest {
         return new GeneratedQuiz(List.of(questions));
     }
 
+    // 첫머리를 대조하지 않는 테스트는 첫머리를 비워, 적힌 번호만으로 짝을 맞추게 한다
     private static JudgedQuestionType judged(int index, CognitiveType type) {
-        return new JudgedQuestionType(index, null, type);
+        return new JudgedQuestionType(index, null, null, type);
+    }
+
+    private static JudgedQuestionType judged(int index, String contentHead, CognitiveType type) {
+        return new JudgedQuestionType(index, contentHead, null, type);
     }
 
     private static List<String> contentsOf(GeneratedQuiz quiz) {
@@ -133,14 +138,87 @@ class QuestionTypeJudgerTest {
         assertThat(contentsOf(judger.keepMatched(CHUNKS, quiz))).containsExactly("문제0", "문제2");
     }
 
+    // 어느 쪽이 그 문제의 판정인지 알 수 없어, 먼저 온 쪽을 고르지 않는다
     @Test
-    void 같은_번호가_두_번_오면_먼저_온_판정을_쓴다() {
-        GeneratedQuiz quiz = quiz(question("문제0", CognitiveType.REMEMBER, 1));
+    void 같은_문제를_가리키는_판정이_둘이면_그_문제는_뺀다() {
+        GeneratedQuiz quiz = quiz(question("문제0", CognitiveType.REMEMBER, 1),
+                question("문제1", CognitiveType.REMEMBER, 1));
         given(port.judge(any())).willReturn(List.of(
                 judged(0, CognitiveType.REMEMBER),
-                judged(0, CognitiveType.APPLY)));
+                judged(0, CognitiveType.APPLY),
+                judged(1, CognitiveType.REMEMBER)));
 
-        assertThat(contentsOf(judger.keepMatched(CHUNKS, quiz))).containsExactly("문제0");
+        assertThat(contentsOf(judger.keepMatched(CHUNKS, quiz))).containsExactly("문제1");
+    }
+
+    // 모델이 한 문제를 판정하고 옆 문제의 번호를 적은 경우다. 이유와 유형은 첫머리를 옮긴 문제의 것이다
+    @Test
+    void 번호를_잘못_적은_판정은_첫머리가_맞는_문제로_옮겨_붙인다() {
+        GeneratedQuiz quiz = quiz(question("TCP는 어떤 프로토콜인가?", CognitiveType.REMEMBER, 1),
+                question("UDP는 어떤 프로토콜인가?", CognitiveType.APPLY, 2));
+        given(port.judge(any())).willReturn(List.of(
+                judged(1, "TCP는 어떤", CognitiveType.REMEMBER),
+                judged(0, "UDP는 어떤", CognitiveType.APPLY)));
+
+        assertThat(contentsOf(judger.keepMatched(CHUNKS, quiz)))
+                .containsExactly("TCP는 어떤 프로토콜인가?", "UDP는 어떤 프로토콜인가?");
+    }
+
+    @Test
+    void 첫머리가_어느_문제와도_맞지_않으면_판정을_버린다() {
+        GeneratedQuiz quiz = quiz(question("TCP는 어떤 프로토콜인가?", CognitiveType.REMEMBER, 1),
+                question("UDP는 어떤 프로토콜인가?", CognitiveType.REMEMBER, 2));
+        given(port.judge(any())).willReturn(List.of(
+                judged(0, "TCP는 어떤", CognitiveType.REMEMBER),
+                judged(1, "IP는 어떤", CognitiveType.REMEMBER)));
+
+        assertThat(contentsOf(judger.keepMatched(CHUNKS, quiz))).containsExactly("TCP는 어떤 프로토콜인가?");
+    }
+
+    // 첫머리만으로는 어느 문제인지 가를 수 없을 때다. 적힌 번호의 문제도 그 첫머리로 시작하니 번호가 맞을 수 있다
+    @Test
+    void 첫머리가_여러_문제와_맞으면_적힌_번호를_믿는다() {
+        GeneratedQuiz quiz = quiz(question("다음 코드의 출력은? A", CognitiveType.REMEMBER, 1),
+                question("다음 코드의 출력은? B", CognitiveType.APPLY, 1));
+        given(port.judge(any())).willReturn(List.of(
+                judged(0, "다음 코드의", CognitiveType.REMEMBER),
+                judged(1, "다음 코드의", CognitiveType.APPLY)));
+
+        assertThat(contentsOf(judger.keepMatched(CHUNKS, quiz)))
+                .containsExactly("다음 코드의 출력은? A", "다음 코드의 출력은? B");
+    }
+
+    // 적힌 번호의 문제는 첫머리로 시작하지 않고, 다른 문제 여럿이 그 첫머리로 시작하면 어디로 옮길지 모른다
+    @Test
+    void 적힌_번호가_맞지_않고_첫머리가_여러_문제와_맞으면_판정을_버린다() {
+        GeneratedQuiz quiz = quiz(question("TCP는 어떤 프로토콜인가?", CognitiveType.REMEMBER, 1),
+                question("다음 코드의 출력은? A", CognitiveType.REMEMBER, 1),
+                question("다음 코드의 출력은? B", CognitiveType.REMEMBER, 1));
+        given(port.judge(any())).willReturn(List.of(
+                judged(0, "다음 코드의", CognitiveType.REMEMBER),
+                judged(1, "다음 코드의 출력은? A", CognitiveType.REMEMBER),
+                judged(2, "다음 코드의 출력은? B", CognitiveType.REMEMBER)));
+
+        assertThat(contentsOf(judger.keepMatched(CHUNKS, quiz)))
+                .containsExactly("다음 코드의 출력은? A", "다음 코드의 출력은? B");
+    }
+
+    // 모델이 옮겨 적으며 줄바꿈을 공백으로 바꾸는 일은 흔하다
+    @Test
+    void 공백과_줄바꿈이_달라도_첫머리를_맞춘다() {
+        GeneratedQuiz quiz = quiz(question("다음 코드를 보자.\n\nint a = 1;", CognitiveType.REMEMBER, 1));
+        given(port.judge(any())).willReturn(List.of(judged(0, "다음 코드를  보자. int a", CognitiveType.REMEMBER)));
+
+        assertThat(judger.keepMatched(CHUNKS, quiz).questions()).hasSize(1);
+    }
+
+    // 빈 첫머리는 모든 문제와 맞아, 문제가 하나뿐이면 다른 번호의 판정이 그 문제로 옮겨 붙을 수 있다
+    @Test
+    void 첫머리가_비어_있으면_적힌_번호만_믿는다() {
+        GeneratedQuiz quiz = quiz(question("문제0", CognitiveType.REMEMBER, 1));
+        given(port.judge(any())).willReturn(List.of(judged(3, "", CognitiveType.REMEMBER)));
+
+        assertThat(judger.keepMatched(CHUNKS, quiz).questions()).isEmpty();
     }
 
     @Test

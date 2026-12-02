@@ -92,9 +92,9 @@ class QuestionTypeJudgeFlowTest {
     @Test
     void 판정이_일치한_문제만_저장하고_작업은_DONE_이_된다() {
         given(questionTypeJudgePort.judge(any())).willReturn(List.of(
-                new JudgedQuestionType(0, null, CognitiveType.REMEMBER),
-                new JudgedQuestionType(1, null, CognitiveType.UNDERSTAND),
-                new JudgedQuestionType(2, null, CognitiveType.REMEMBER)));
+                new JudgedQuestionType(0, null, null, CognitiveType.REMEMBER),
+                new JudgedQuestionType(1, null, null, CognitiveType.UNDERSTAND),
+                new JudgedQuestionType(2, null, null, CognitiveType.REMEMBER)));
 
         GenerationJob job = requestAndGetJob();
 
@@ -105,9 +105,9 @@ class QuestionTypeJudgeFlowTest {
     @Test
     void 모두_불일치하면_NO_VALID_QUESTIONS_가_되고_퀴즈는_남지_않는다() {
         given(questionTypeJudgePort.judge(any())).willReturn(List.of(
-                new JudgedQuestionType(0, null, CognitiveType.APPLY),
-                new JudgedQuestionType(1, null, CognitiveType.APPLY),
-                new JudgedQuestionType(2, null, CognitiveType.APPLY)));
+                new JudgedQuestionType(0, null, null, CognitiveType.APPLY),
+                new JudgedQuestionType(1, null, null, CognitiveType.APPLY),
+                new JudgedQuestionType(2, null, null, CognitiveType.APPLY)));
 
         GenerationJob job = requestAndGetJob();
 

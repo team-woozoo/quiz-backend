@@ -15,6 +15,8 @@ import java.util.List;
 @ConditionalOnProperty(name = "quiz.generation.judge", havingValue = "fake")
 public class FakeQuestionTypeJudgeAdapter implements QuestionTypeJudgePort {
 
+    private static final String MISMATCHED_HEAD = "가짜 판정이 일부러 다르게 적은 첫머리";
+    private static final int HEAD_LENGTH = 50;
     private final int rejectEvery;
 
     public FakeQuestionTypeJudgeAdapter(@Value("${quiz.generation.fake-judge-reject-every}")
@@ -25,14 +27,17 @@ public class FakeQuestionTypeJudgeAdapter implements QuestionTypeJudgePort {
     @Override
     public List<JudgedQuestionType> judge(List<QuestionToJudgeType> questions) {
         return questions.stream()
-                .map(question -> new JudgedQuestionType(question.index(), null,
-                        typeOf(question.index())))
+                .map(question -> new JudgedQuestionType(question.index(), headOf(question), null,
+                        CognitiveType.REMEMBER))
                 .toList();
     }
 
-    // 가짜 생성기가 모든 문제를 REMEMBER 로 내므로 REMEMBER 는 일치, 그 밖의 유형은 불일치가 된다
-    private CognitiveType typeOf(int index) {
-        boolean rejected = rejectEvery > 0 && (index + 1) % rejectEvery == 0;
-        return rejected ? CognitiveType.UNDERSTAND : CognitiveType.REMEMBER;
+    private String headOf(QuestionToJudgeType question) {
+        boolean rejected = rejectEvery > 0 && (question.index() + 1) % rejectEvery == 0;
+        if (rejected) {
+            return MISMATCHED_HEAD;
+        }
+        String content = question.content();
+        return content.substring(0, Math.min(HEAD_LENGTH, content.length()));
     }
 }
