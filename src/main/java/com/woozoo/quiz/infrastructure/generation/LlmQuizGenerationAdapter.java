@@ -49,7 +49,7 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
     private final String reasoningEffort;
     private final int maxTokens;
     private final Duration warmupTimeout;
-    // 유형별로 나눈 몫에만 붙이는 그 유형의 출제 지시. 지시가 있는 유형만 담긴다
+    // 근거 문제의 유형별 몫에 붙이는 그 유형의 출제 지시. 다섯 유형 모두 있다
     private final Map<CognitiveType, String> typeRules;
 
     public LlmQuizGenerationAdapter(ChatClient.Builder clientBuilder,
@@ -65,8 +65,12 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
                                     int maxTokens,
                                     @Value("${quiz.generation.warmup-timeout}")
                                     Duration warmupTimeout,
+                                    @Value("classpath:prompts/types/remember.md")
+                                    Resource rememberRules,
                                     @Value("classpath:prompts/types/understand.md")
                                     Resource understandRules,
+                                    @Value("classpath:prompts/types/apply.md")
+                                    Resource applyRules,
                                     @Value("classpath:prompts/types/analyze.md")
                                     Resource analyzeRules,
                                     @Value("classpath:prompts/types/evaluate.md")
@@ -89,7 +93,9 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
         this.warmupTimeout = warmupTimeout;
         // 호출마다 파일을 읽지 않게 한 번 읽어 둔다
         this.typeRules = new EnumMap<>(CognitiveType.class);
+        this.typeRules.put(CognitiveType.REMEMBER, contentOf(rememberRules));
         this.typeRules.put(CognitiveType.UNDERSTAND, contentOf(understandRules));
+        this.typeRules.put(CognitiveType.APPLY, contentOf(applyRules));
         this.typeRules.put(CognitiveType.ANALYZE, contentOf(analyzeRules));
         this.typeRules.put(CognitiveType.EVALUATE, contentOf(evaluateRules));
     }
@@ -214,12 +220,13 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
         return null;
     }
 
-    // 유형 하나만 내는 몫이고 그 유형의 지시가 있으면, 개념과 조건 뒤에 구획으로 감싸 붙인다.
+    // 근거 문제에서 유형 하나만 내는 몫이면, 그 유형의 지시를 개념과 조건 뒤에 구획으로 감싸 붙인다.
+    // 근거 문제의 시스템 프롬프트는 유형마다의 기준을 이 지시로 넘겼다. 심화 프롬프트는 유형 기준을 스스로 갖고 있어 붙이지 않는다.
     // 몫마다 달라지는 내용이라 캐시 경계(자료) 뒤에 둔다. 조건 앞에 두었을 때는 답 바로 앞의 문제 수가 이겨
-    // "모자라면 적게 낸다"를 지키지 않아, 지시가 메시지의 맨 끝에 오게 한다
+    // "모자라면 다른 유형으로 낸다"를 지키지 않아, 지시가 메시지의 맨 끝에 오게 한다
     private String instructionsOf(QuizGenerationRequest request, QuizGenerationUserMessage.Parts userMessage) {
         Map<CognitiveType, Integer> counts = request.cognitiveTypeCounts();
-        Optional<String> rules = counts.size() == 1
+        Optional<String> rules = request.scope() == SourceScope.GROUNDED && counts.size() == 1
                 ? Optional.ofNullable(typeRules.get(counts.keySet().iterator().next()))
                 : Optional.empty();
         return rules.map(text -> userMessage.instructions() + "\n<type_rules>\n" + text.strip() + "\n</type_rules>\n")
