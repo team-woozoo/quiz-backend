@@ -1,6 +1,7 @@
 package com.woozoo.quiz.infrastructure.validation;
 
 import com.openai.models.completions.CompletionUsage;
+import com.woozoo.quiz.infrastructure.ResponseKeyOrder;
 import com.woozoo.quiz.quiz.port.JudgedQuestionType;
 import com.woozoo.quiz.quiz.port.QuestionToJudgeType;
 import com.woozoo.quiz.quiz.port.QuestionTypeJudgeException;
@@ -96,9 +97,11 @@ public class LlmQuestionTypeJudgeAdapter implements QuestionTypeJudgePort {
             throw new QuestionTypeJudgeException("LLM 판정 결과를 쓸 수 없다");
         }
 
-        log.info("LLM 유형 판정 완료: {}ms, 입력 토큰 {}, 출력 토큰 {}, 추론 토큰 {}, 추론 수준 {}",
+        // 이유를 쓰고 유형을 정하는지, 문제를 옮긴 뒤 이유를 쓰는지를 이 순서로 본다
+        log.info("LLM 유형 판정 완료: {}ms, 입력 토큰 {}, 출력 토큰 {}, 추론 토큰 {}, 추론 수준 {}, 응답의 속성 순서 {}",
                 elapsedMs, usage.getPromptTokens(), outputTokens, reasoningTokensOf(usage),
-                reasoningEffort == null ? "없음" : reasoningEffort);
+                reasoningEffort == null ? "없음" : reasoningEffort,
+                ResponseKeyOrder.ofFirstItem(textOf(result.response()), "verdicts"));
 
         return verdicts;
     }
@@ -115,6 +118,10 @@ public class LlmQuestionTypeJudgeAdapter implements QuestionTypeJudgePort {
 
     private static String finishReasonOf(ChatResponse response) {
         return response.getResult() == null ? null : response.getResult().getMetadata().getFinishReason();
+    }
+
+    private static String textOf(ChatResponse response) {
+        return response.getResult() == null ? null : response.getResult().getOutput().getText();
     }
 
     // JSON 스키마는 최상위가 객체여야 해서 목록을 감싼다

@@ -1,5 +1,6 @@
 package com.woozoo.quiz.infrastructure.generation;
 
+import com.woozoo.quiz.infrastructure.ResponseKeyOrder;
 import com.woozoo.quiz.quiz.domain.CognitiveType;
 import com.woozoo.quiz.quiz.domain.SourceScope;
 import com.woozoo.quiz.quiz.port.GeneratedQuiz;
@@ -125,6 +126,9 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
         GeneratedQuiz quiz = result.entity();
         Usage usage = result.response().getMetadata().getUsage();
         Long cacheTokens = cachedTokensOf(usage);
+        // 생성기는 추론 없이 속성 순서대로 쓰므로, 이름표를 문제보다 먼저 정했는지 이 순서로 본다
+        log.info("생성 응답의 속성 순서({}): {}", request.cognitiveTypeCounts().keySet(),
+                ResponseKeyOrder.ofFirstItem(textOf(result.response()), "questions"));
 
         int outputTokens = usage.getCompletionTokens();
         boolean unreadable = quiz == null || quiz.questions() == null;
@@ -198,6 +202,10 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
 
     private static String finishReasonOf(ChatResponse response) {
         return response.getResult() == null ? null : response.getResult().getMetadata().getFinishReason();
+    }
+
+    private static String textOf(ChatResponse response) {
+        return response.getResult() == null ? null : response.getResult().getOutput().getText();
     }
 
     // 추론 토큰은 출력 토큰에 포함된다. 게이트웨이가 넘겨주지 않으면 null 로 찍힌다
