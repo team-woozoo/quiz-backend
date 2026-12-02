@@ -110,7 +110,9 @@ class LlmQuizGenerationAdapterTest {
                 new ClassPathResource("prompts/quiz-generation-system.md"),
                 new ClassPathResource("prompts/quiz-extended-generation-system.md"),
                 reasoningEffort, Duration.ofSeconds(300), MAX_TOKENS, WARMUP_TIMEOUT,
+                new ClassPathResource("prompts/types/remember.md"),
                 new ClassPathResource("prompts/types/understand.md"),
+                new ClassPathResource("prompts/types/apply.md"),
                 new ClassPathResource("prompts/types/analyze.md"),
                 new ClassPathResource("prompts/types/evaluate.md"));
     }
@@ -194,11 +196,15 @@ class LlmQuizGenerationAdapterTest {
     }
 
     private static QuizGenerationRequest requestWithCounts(Map<CognitiveType, Integer> counts) {
+        return requestWithCounts(counts, SourceScope.GROUNDED);
+    }
+
+    private static QuizGenerationRequest requestWithCounts(Map<CognitiveType, Integer> counts, SourceScope scope) {
         return QuizGenerationRequest.forNormal(
                 List.of(new SourceChunk(1, "TCP는 연결 지향 프로토콜이다.")),
                 QuizFormat.OX, Difficulty.NORMAL, counts.values().stream().mapToInt(Integer::intValue).sum(), counts,
                 List.of(new AssignedConcept(1, "TCP", "연결 지향 프로토콜이다.", List.of(1), List.of(), 0,
-                        EnumSet.allOf(CognitiveType.class))), SourceScope.GROUNDED);
+                        EnumSet.allOf(CognitiveType.class))), scope);
     }
 
     private static String instructionsSent(StubChatModel chatModel) {
@@ -215,31 +221,44 @@ class LlmQuizGenerationAdapterTest {
 
         QuizGenerationUserMessage.Parts parts = QuizGenerationUserMessage.from(request);
         assertThat(instructionsSent(chatModel))
-                .startsWith(parts.instructions() + "\n<type_rules>\n이 호출은 UNDERSTAND 문제만 낸다.")
+                .startsWith(parts.instructions() + "\n<type_rules>\n이 호출은 UNDERSTAND 문제를 낸다.")
                 .endsWith("</type_rules>\n");
         assertThat(chatModel.received.getInstructions().get(1).getText()).isEqualTo(parts.material());
     }
 
     @Test
-    void 분석과_평가만_내는_몫에도_그_유형의_지시를_붙인다() {
-        StubChatModel analyzeModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
-        StubChatModel evaluateModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
+    void 다섯_유형의_몫마다_그_유형의_지시를_붙인다() {
+        for (CognitiveType type : CognitiveType.values()) {
+            StubChatModel chatModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
 
-        adapterWith(analyzeModel).generateQuiz(requestWithCounts(Map.of(CognitiveType.ANALYZE, 1)));
-        adapterWith(evaluateModel).generateQuiz(requestWithCounts(Map.of(CognitiveType.EVALUATE, 1)));
+            adapterWith(chatModel).generateQuiz(requestWithCounts(Map.of(type, 1)));
 
-        assertThat(instructionsSent(analyzeModel)).contains("<type_rules>\n이 호출은 ANALYZE 문제만 낸다.");
-        assertThat(instructionsSent(evaluateModel)).contains("<type_rules>\n이 호출은 EVALUATE 문제만 낸다.");
+            assertThat(instructionsSent(chatModel)).contains("<type_rules>\n이 호출은 " + type.name() + " 문제를 낸다.");
+        }
     }
 
+    // 심화 프롬프트는 유형 기준을 스스로 갖고 있다. 근거 문제용 지시를 붙이면 두 기준이 섞인다
     @Test
-    void 지시가_없는_유형의_몫에는_붙이지_않는다() {
+    void 심화_문제의_몫에는_붙이지_않는다() {
         StubChatModel chatModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
-        QuizGenerationRequest request = requestWithCounts(Map.of(CognitiveType.APPLY, 2));
+        QuizGenerationRequest request = requestWithCounts(Map.of(CognitiveType.ANALYZE, 2), SourceScope.EXTENDED);
 
         adapterWith(chatModel).generateQuiz(request);
 
         assertThat(instructionsSent(chatModel)).isEqualTo(QuizGenerationUserMessage.from(request).instructions());
+    }
+
+    // 낮은 유형으로 바로 내려가면 재료가 적은 자료에서 기억으로 몰린다. 기억 몫이 아니면 기억은 마지막에만 둔다
+    @Test
+    void 기억이_아닌_몫의_지시는_다른_유형을_먼저_찾고_기억을_마지막에_둔다() {
+        for (CognitiveType type : List.of(CognitiveType.UNDERSTAND, CognitiveType.APPLY,
+                CognitiveType.ANALYZE, CognitiveType.EVALUATE)) {
+            StubChatModel chatModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
+
+            adapterWith(chatModel).generateQuiz(requestWithCounts(Map.of(type, 1)));
+
+            assertThat(instructionsSent(chatModel)).contains("어느 것도 성립하지 않을 때만 REMEMBER 로 낸다");
+        }
     }
 
     // 나누지 않은 요청은 여러 유형을 함께 내므로 한 유형의 지시를 붙이지 않는다

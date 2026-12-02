@@ -72,6 +72,12 @@ public class GeneratedQuizValidator {
                             question.cognitiveType(), concept.no(), concept.name(), concept.tags(),
                             concept.allowedTypes(), question.content(), question.options(), question.sourceQuote());
                 }
+                // 어느 칸이 비는지에 따라 원인이 다르다(인용이 비면 근거를 못 찾은 것, 보기가 비면 출력이 끊긴 것 등)
+                if (rejection.get() == Rejection.MISSING_FIELD) {
+                    log.debug("빈 칸이 있는 문제: {} (개념 {}, 빈 칸 {})\n문제: {}\n보기: {}\n해설: {}\n인용: {}",
+                            question.cognitiveType(), question.conceptNo(), blankFieldsOf(question),
+                            question.content(), question.options(), question.explanation(), question.sourceQuote());
+                }
             } else {
                 validQuestions.add(question);
             }
@@ -196,6 +202,26 @@ public class GeneratedQuizValidator {
                 && question.cognitiveType() != null
                 && question.options().stream()
                 .noneMatch(option -> option == null || isBlank(option.content()));
+    }
+
+    private List<String> blankFieldsOf(GeneratedQuestion question) {
+        List<String> blanks = new ArrayList<>();
+        if (isBlank(question.content())) {
+            blanks.add("content");
+        }
+        if (isBlank(question.explanation())) {
+            blanks.add("explanation");
+        }
+        if (isBlank(question.sourceQuote())) {
+            blanks.add("sourceQuote");
+        }
+        if (question.cognitiveType() == null) {
+            blanks.add("cognitiveType");
+        }
+        if (question.options().stream().anyMatch(option -> option == null || isBlank(option.content()))) {
+            blanks.add("options");
+        }
+        return blanks;
     }
 
     private boolean isBlank(String text) {
