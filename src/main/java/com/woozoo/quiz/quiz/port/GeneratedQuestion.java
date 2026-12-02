@@ -8,4 +8,9 @@ public record GeneratedQuestion(int conceptNo, String content, String sourceQuot
                                 CognitiveType cognitiveType, String explanation,
                                 List<GeneratedOption> options,
                                 int sourceChunkSeq) {
+
+    public GeneratedQuestion withJudgedType(CognitiveType type) {
+        return new GeneratedQuestion(conceptNo, content, sourceQuote,
+                type, explanation, options, sourceChunkSeq);
+    }
 }
