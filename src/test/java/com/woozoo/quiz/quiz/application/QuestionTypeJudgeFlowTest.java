@@ -35,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 
-// 판정 결과가 작업 상태와 저장되는 문제에 그대로 이어지는지 본다. 생성기는 가짜라 모든 문제가 REMEMBER 다
+// 판정 결과가 작업 상태와 저장되는 문제의 유형에 그대로 이어지는지 본다. 생성기는 가짜라 모든 문제가 REMEMBER 다
 @Import({TestcontainersConfiguration.class, SyncTaskExecutorConfiguration.class})
 @SpringBootTest
 @Transactional
@@ -82,6 +82,13 @@ class QuestionTypeJudgeFlowTest {
                 .single();
     }
 
+    private List<String> savedTypes(long quizId) {
+        return jdbcClient.sql("SELECT cognitive_type FROM question WHERE quiz_id = :quizId ORDER BY id")
+                .param("quizId", quizId)
+                .query(String.class)
+                .list();
+    }
+
     private long quizCount() {
         return jdbcClient.sql("SELECT count(*) FROM quiz WHERE user_id = :userId")
                 .param("userId", userId)
@@ -90,24 +97,35 @@ class QuestionTypeJudgeFlowTest {
     }
 
     @Test
-    void 판정이_일치한_문제만_저장하고_작업은_DONE_이_된다() {
+    void 판정_유형으로_바꿔_모두_저장하고_작업은_DONE_이_된다() {
         given(questionTypeJudgePort.judge(any())).willReturn(List.of(
-                new JudgedQuestionType(0, null, CognitiveType.REMEMBER),
-                new JudgedQuestionType(1, null, CognitiveType.UNDERSTAND),
-                new JudgedQuestionType(2, null, CognitiveType.REMEMBER)));
+                new JudgedQuestionType(0, null, null, CognitiveType.REMEMBER),
+                new JudgedQuestionType(1, null, null, CognitiveType.UNDERSTAND),
+                new JudgedQuestionType(2, null, null, CognitiveType.REMEMBER)));
 
         GenerationJob job = requestAndGetJob();
 
         assertThat(job.status()).isEqualTo(GenerationStatus.DONE);
-        assertThat(questionCount(job.quizId())).isEqualTo(2);
+        assertThat(savedTypes(job.quizId())).containsExactly("REMEMBER", "UNDERSTAND", "REMEMBER");
+    }
+
+    // 허용 유형은 몫마다 개념을 고르는 데만 쓴다. 판정이 정한 유형이 개념의 허용 범위 밖이어도 그대로 저장한다
+    @Test
+    void 판정_유형이_개념의_허용_유형_밖이어도_저장한다() {
+        given(questionTypeJudgePort.judge(any())).willReturn(List.of(
+                new JudgedQuestionType(0, null, null, CognitiveType.EVALUATE),
+                new JudgedQuestionType(1, null, null, CognitiveType.EVALUATE),
+                new JudgedQuestionType(2, null, null, CognitiveType.EVALUATE)));
+
+        GenerationJob job = requestAndGetJob();
+
+        assertThat(job.status()).isEqualTo(GenerationStatus.DONE);
+        assertThat(savedTypes(job.quizId())).containsOnly("EVALUATE").hasSize(3);
     }
 
     @Test
-    void 모두_불일치하면_NO_VALID_QUESTIONS_가_되고_퀴즈는_남지_않는다() {
-        given(questionTypeJudgePort.judge(any())).willReturn(List.of(
-                new JudgedQuestionType(0, null, CognitiveType.APPLY),
-                new JudgedQuestionType(1, null, CognitiveType.APPLY),
-                new JudgedQuestionType(2, null, CognitiveType.APPLY)));
+    void 판정이_하나도_없으면_NO_VALID_QUESTIONS_가_되고_퀴즈는_남지_않는다() {
+        given(questionTypeJudgePort.judge(any())).willReturn(List.of());
 
         GenerationJob job = requestAndGetJob();
 

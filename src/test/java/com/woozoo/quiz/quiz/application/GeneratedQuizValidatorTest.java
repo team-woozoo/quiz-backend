@@ -221,9 +221,9 @@ class GeneratedQuizValidatorTest {
         assertThat(contentsOf(result)).containsExactly("정상");
     }
 
-    // 생성기가 개념의 태그로 정한 허용 범위를 벗어나면, 판정에 보내기 전에 버린다
+    // 저장할 유형은 판정이 정한다. 생성기 이름표가 허용 범위 밖이어도 여기서 버리면 판정이 살릴 문제를 잃는다
     @Test
-    void 개념이_허용하지_않는_유형의_문제는_버린다() {
+    void 개념이_허용하지_않는_유형이어도_버리지_않는다() {
         AssignedConcept rememberOnly = new AssignedConcept(1, "TCP", "설명", List.of(1), List.of(), 0,
                 EnumSet.of(CognitiveType.REMEMBER));
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(CHUNKS, QuizFormat.OX, Difficulty.NORMAL,
@@ -233,24 +233,7 @@ class GeneratedQuizValidatorTest {
                 withConceptNo(typedOx("기억", CognitiveType.REMEMBER), 1),
                 withConceptNo(typedOx("적용", CognitiveType.APPLY), 1))));
 
-        assertThat(contentsOf(result)).containsExactly("기억");
-    }
-
-    // 허용 범위는 개념마다 다르다. 같은 유형이라도 그 유형을 허용한 개념에 붙었을 때만 남는다
-    @Test
-    void 허용_유형은_문제가_가리킨_개념의_것으로_본다() {
-        AssignedConcept withRule = new AssignedConcept(1, "TCP", "설명", List.of(1), List.of(), 0,
-                EnumSet.of(CognitiveType.REMEMBER, CognitiveType.APPLY));
-        AssignedConcept withoutRule = new AssignedConcept(2, "UDP", "설명", List.of(1), List.of(), 0,
-                EnumSet.of(CognitiveType.REMEMBER));
-        QuizGenerationRequest request = QuizGenerationRequest.forNormal(CHUNKS, QuizFormat.OX, Difficulty.NORMAL,
-                10, Map.of(), List.of(withRule, withoutRule), SourceScope.GROUNDED);
-
-        GeneratedQuiz result = validator.validate(request, new GeneratedQuiz(List.of(
-                withConceptNo(typedOx("규칙 있는 개념", CognitiveType.APPLY), 1),
-                withConceptNo(typedOx("규칙 없는 개념", CognitiveType.APPLY), 2))));
-
-        assertThat(contentsOf(result)).containsExactly("규칙 있는 개념");
+        assertThat(contentsOf(result)).containsExactly("기억", "적용");
     }
 
     // 개념의 페이지는 DB 에서 오지만, 원문을 대조하려면 이번에 보낸 청크여야 한다

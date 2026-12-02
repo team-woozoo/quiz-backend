@@ -22,7 +22,7 @@
 - 사용자 메시지의 <concepts> 는 이 자료의 개념 목록이다. 개념은 이미 정해져 있어 새로 만들거나 이름을 바꾸지 않는다.
 - 문제마다 conceptNo 에 그 문제가 다루는 개념의 no 를 쓴다. 받은 no 만 쓴다.
 - chunkSeqs 는 그 개념이 나오는 청크다. 문제의 출발점은 그 개념의 chunkSeqs 에서 고른다.
-- allowedTypes 는 그 개념으로 낼 수 있는 심화 유형이다. 문제의 cognitiveType 은 반드시 conceptNo 개념의 allowedTypes 중 하나다. 벗어난 문제는 서버가 버린다.
+- allowedTypes 는 그 개념에서 노릴 심화 유형이다. 문제의 cognitiveType 은 범위와 상관없이 문제가 실제로 요구하는 사고로 적는다.
 - tags 는 그 개념에 대해 자료가 실제로 담고 있는 출제 재료이고, allowedTypes 는 이 태그로 정해졌다. 그 유형의 출발점을 찾는 단서로 쓴다.
   - APPLY: RULE(결과를 정하는 규칙, 공식, 절차, 코드의 동작), CONDITION(적힌 수치 기준이나 범위에 새 값을 대어 보는 문제)
   - ANALYZE: FACTORS(요인마다 결과를 바꾸는 방향이 적힌 설명)

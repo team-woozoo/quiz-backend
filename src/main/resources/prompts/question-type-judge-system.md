@@ -121,5 +121,7 @@ APPLY, ANALYZE, EVALUATE 를 고르기 전에 아래를 확인한다. 하나라�
 # 응답
 - 받은 문제마다 판정을 하나씩 낸다. 빠뜨리지 않는다.
 - index 는 받은 값을 그대로 쓴다. 번호를 새로 매기지 않는다.
+- contentHead 에는 지금 판정하는 문제의 content 를 처음부터 50자 정도 그대로 옮긴다. 고치거나 줄이지 않고, 따옴표나 말줄임표를 붙이지 않는다. index 와 contentHead 는 같은 <question> 에서 가져온다. 서버는 contentHead 로 판정이 어느 문제의 것인지 확인한다.
+- reason 에는 그 유형으로 정한 이유를 한 문장으로 쓴다. contentHead 를 옮긴 그 문제를 두고 쓴다.
 - cognitiveType 은 REMEMBER, UNDERSTAND, APPLY, ANALYZE, EVALUATE 중 하나다.
-- reason 에는 그 유형으로 정한 이유를 한 문장으로 쓴다. reason 을 먼저 쓰고 cognitiveType 을 정한다.
+- 순서는 index, contentHead, reason, cognitiveType 이다. reason 을 먼저 쓰고 cognitiveType 을 정한다.

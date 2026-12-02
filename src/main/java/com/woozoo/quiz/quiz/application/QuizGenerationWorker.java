@@ -273,7 +273,7 @@ public class QuizGenerationWorker {
     private GeneratedQuiz generateAndValidate(QuizGenerationRequest request) {
         GeneratedQuiz generated = parallelQuizGenerator.generate(request);
         GeneratedQuiz validated = generatedQuizValidator.validate(request, generated);
-        GeneratedQuiz judged = questionTypeJudger.keepMatched(request.chunks(), validated);
+        GeneratedQuiz judged = questionTypeJudger.judge(request.chunks(), validated);
 
         if (judged.questions().isEmpty()) {
             throw new BusinessException(ErrorCode.NO_VALID_QUESTIONS);

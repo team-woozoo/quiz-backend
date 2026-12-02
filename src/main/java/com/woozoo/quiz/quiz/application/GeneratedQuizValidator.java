@@ -35,8 +35,7 @@ public class GeneratedQuizValidator {
         ANSWER_COUNT,
         DUPLICATE_OPTION,
         SOURCE_NOT_IN_CONCEPT,
-        QUOTE_NOT_IN_SOURCE,
-        TYPE_NOT_ALLOWED
+        QUOTE_NOT_IN_SOURCE
     }
 
     // 생성기는 개념을 만들지 않고 요청에 보낸 개념을 번호로 가리킨다. 그래서 개념을 다듬을 일 없이 문제 하나하나만 본다.
@@ -65,13 +64,6 @@ public class GeneratedQuizValidator {
             if (rejection.isPresent()) {
                 rejected.merge(rejection.get(), 1, Integer::sum);
                 countTypes(rejectedTypes, Collections.singletonList(question));
-                // 태그가 놓친 재료인지, 재료 없는 곳에 붙인 부풀림인지 사람이 가려 보려고 버린 문제를 그대로 남긴다
-                if (rejection.get() == Rejection.TYPE_NOT_ALLOWED) {
-                    AssignedConcept concept = conceptByNo.get(question.conceptNo());
-                    log.debug("허용되지 않은 유형: {} (개념 {} {}, 태그 {}, 허용 {})\n문제: {}\n보기: {}\n인용: {}",
-                            question.cognitiveType(), concept.no(), concept.name(), concept.tags(),
-                            concept.allowedTypes(), question.content(), question.options(), question.sourceQuote());
-                }
                 // 어느 칸이 비는지에 따라 원인이 다르다(인용이 비면 근거를 못 찾은 것, 보기가 비면 출력이 끊긴 것 등)
                 if (rejection.get() == Rejection.MISSING_FIELD) {
                     log.debug("빈 칸이 있는 문제: {} (개념 {}, 빈 칸 {})\n문제: {}\n보기: {}\n해설: {}\n인용: {}",
@@ -141,7 +133,9 @@ public class GeneratedQuizValidator {
     }
 
     // 처음 걸린 규칙 하나를 이유로 돌려주고, 모두 통과하면 비어 있다.
-    // 앞의 규칙이 null 을 막아 주는 순서다. 바꾸면 뒤의 규칙에서 NPE 가 날 수 있다
+    // 앞의 규칙이 null 을 막아 주는 순서다. 바꾸면 뒤의 규칙에서 NPE 가 날 수 있다.
+    // 생성기가 붙인 유형이 개념의 allowedTypes 밖이어도 버리지 않는다. 저장할 유형은 판정이 정하므로, 이름표만 틀린
+    // 문제를 여기서 버리면 판정이 살릴 문제를 잃는다. allowedTypes 는 몫마다 어느 개념을 줄지 고르는 데만 쓴다
     private Optional<Rejection> findRejection(GeneratedQuestion question, QuizFormat format,
                                               Map<Integer, AssignedConcept> conceptByNo,
                                               Map<Integer, String> normalizedContentBySeq) {
@@ -158,9 +152,6 @@ public class GeneratedQuizValidator {
         }
         if (!hasRequiredFields(question)) {
             return Optional.of(Rejection.MISSING_FIELD);
-        }
-        if (!concept.allowedTypes().contains(question.cognitiveType())) {
-            return Optional.of(Rejection.TYPE_NOT_ALLOWED);
         }
         if (!hasExactlyOneAnswer(question.options())) {
             return Optional.of(Rejection.ANSWER_COUNT);
