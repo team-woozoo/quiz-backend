@@ -197,20 +197,20 @@ class QuizGenerationControllerTest {
         return conceptId;
     }
 
-    private ResultActions requestWeaknessGeneration(String token, long conceptId, String body) throws Exception {
-        return mockMvc.perform(post("/concepts/{conceptId}/quizzes", conceptId)
+    private ResultActions requestConceptsGeneration(String token, String body) throws Exception {
+        return mockMvc.perform(post("/concepts/quizzes")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body));
     }
 
     @Test
-    void 약한_개념으로_요청하면_202_와_작업을_받고_DONE_이_되면_자료_없는_퀴즈가_만들어진다() throws Exception {
+    void 고른_개념으로_요청하면_202_와_작업을_받고_DONE_이_되면_자료_없는_퀴즈가_만들어진다() throws Exception {
         long conceptId = tcpConceptOnBothPages();
 
-        String body = requestWeaknessGeneration(ownerToken, conceptId, """
-                {"format": "OX", "difficulty": "NORMAL"}
-                """)
+        String body = requestConceptsGeneration(ownerToken, """
+                {"materialConceptIds": [%d], "format": "OX", "difficulty": "NORMAL"}
+                """.formatted(conceptId))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.jobId").isNumber())
                 .andReturn().getResponse().getContentAsString();
@@ -234,29 +234,50 @@ class QuizGenerationControllerTest {
     void 남의_개념으로_요청하면_404_CONCEPT_NOT_FOUND_다() throws Exception {
         long conceptId = tcpConceptOnBothPages();
 
-        requestWeaknessGeneration(otherToken, conceptId, """
-                {"format": "OX", "difficulty": "NORMAL"}
-                """)
+        requestConceptsGeneration(otherToken, """
+                {"materialConceptIds": [%d], "format": "OX", "difficulty": "NORMAL"}
+                """.formatted(conceptId))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("CONCEPT_NOT_FOUND"));
     }
 
     @Test
-    void 약한_개념으로_요청할_때도_형식이나_난이도가_없으면_400_이다() throws Exception {
-        requestWeaknessGeneration(ownerToken, tcpConceptOnBothPages(), """
-                {"format": "OX"}
+    void 개념_목록이나_형식이나_난이도가_없으면_400_이다() throws Exception {
+        requestConceptsGeneration(ownerToken, """
+                {"format": "OX", "difficulty": "NORMAL"}
                 """)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+        requestConceptsGeneration(ownerToken, """
+                {"materialConceptIds": [%d], "format": "OX"}
+                """.formatted(tcpConceptOnBothPages()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
     }
 
     @Test
-    void 약한_개념으로_요청할_때도_진행_중인_작업이_있으면_409_다() throws Exception {
+    void 개념이_다섯_개를_넘거나_겹치면_400_이다() throws Exception {
+        long conceptId = tcpConceptOnBothPages();
+
+        requestConceptsGeneration(ownerToken, """
+                {"materialConceptIds": [1, 2, 3, 4, 5, 6], "format": "OX", "difficulty": "NORMAL"}
+                """)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+        requestConceptsGeneration(ownerToken, """
+                {"materialConceptIds": [%d, %d], "format": "OX", "difficulty": "NORMAL"}
+                """.formatted(conceptId, conceptId))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+    }
+
+    @Test
+    void 고른_개념으로_요청할_때도_진행_중인_작업이_있으면_409_다() throws Exception {
         insertJobs(1, "PROCESSING");
 
-        requestWeaknessGeneration(ownerToken, tcpConceptOnBothPages(), """
-                {"format": "OX", "difficulty": "NORMAL"}
-                """)
+        requestConceptsGeneration(ownerToken, """
+                {"materialConceptIds": [%d], "format": "OX", "difficulty": "NORMAL"}
+                """.formatted(tcpConceptOnBothPages()))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("GENERATION_IN_PROGRESS"));
     }

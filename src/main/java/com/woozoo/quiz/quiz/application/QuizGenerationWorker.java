@@ -17,7 +17,8 @@ import com.woozoo.quiz.quiz.domain.QuizFormat;
 import com.woozoo.quiz.quiz.domain.QuizKind;
 import com.woozoo.quiz.quiz.persistence.GenerationJobRepository;
 import com.woozoo.quiz.quiz.persistence.QuizRepository;
-import com.woozoo.quiz.quiz.port.ConceptFocus;
+import com.woozoo.quiz.quiz.application.ConceptAllocation.ConceptQuota;
+import com.woozoo.quiz.quiz.port.ConceptSelection;
 import com.woozoo.quiz.quiz.port.AssignedConcept;
 import com.woozoo.quiz.quiz.port.GeneratedQuiz;
 import com.woozoo.quiz.quiz.port.QuizGenerationException;
@@ -55,11 +56,11 @@ public class QuizGenerationWorker {
     private final Map<Difficulty, Map<CognitiveType, Integer>> weightByDifficulty;
     private final int questionCount;
     private final int perConceptTypeCap;
-    private final int weaknessQuestionCount;
-    private final Map<CognitiveType, Integer> weaknessWeight;
-    private final int weaknessCapPerType;
+    private final int singleConceptQuestionCount;
+    private final int perConceptQuestionCount;
+    private final int singleConceptTypeCap;
     private final int askedQuestionLimit;
-    private final int weaknessQuestionsPerPage;
+    private final int questionsPerPage;
     private final ApplicationEventPublisher eventPublisher;
     private final QuestionTypeJudger questionTypeJudger;
     // 태그와 상관없이 모든 개념이 허용하는 유형. 개념 여럿을 엮어야 나오는 유형을 태그로 막지 않는지 시험할 때 쓴다
@@ -80,11 +81,11 @@ public class QuizGenerationWorker {
                                 @Value("${quiz.generation.cognitive-weight.hard}") String hardWeight,
                                 @Value("${quiz.generation.question-count}") int questionCount,
                                 @Value("${quiz.generation.per-concept-type-cap}") int perConceptTypeCap,
-                                @Value("${quiz.generation.weakness.question-count}") int weaknessQuestionCount,
-                                @Value("${quiz.generation.weakness.cognitive-weight}") String weaknessWeight,
-                                @Value("${quiz.generation.weakness.cap-per-type}") int weaknessCapPerType,
-                                @Value("${quiz.generation.weakness.asked-question-limit}") int askedQuestionLimit,
-                                @Value("${quiz.generation.weakness.questions-per-page}") int weaknessQuestionsPerPage,
+                                @Value("${quiz.generation.concepts.single-question-count}") int singleConceptQuestionCount,
+                                @Value("${quiz.generation.concepts.per-concept-question-count}") int perConceptQuestionCount,
+                                @Value("${quiz.generation.concepts.single-concept-type-cap}") int singleConceptTypeCap,
+                                @Value("${quiz.generation.concepts.asked-question-limit}") int askedQuestionLimit,
+                                @Value("${quiz.generation.concepts.questions-per-page}") int questionsPerPage,
                                 ApplicationEventPublisher eventPublisher, QuestionTypeJudger questionTypeJudger,
                                 @Value("${quiz.generation.open-types:}") String openTypes,
                                 @Value("${quiz.generation.ox-skipped-types:}") String oxSkippedTypes) {
@@ -104,11 +105,11 @@ public class QuizGenerationWorker {
         );
         this.questionCount = questionCount;
         this.perConceptTypeCap = perConceptTypeCap;
-        this.weaknessQuestionCount = weaknessQuestionCount;
-        this.weaknessWeight = CognitiveMix.parse(weaknessWeight);
-        this.weaknessCapPerType = weaknessCapPerType;
+        this.singleConceptQuestionCount = singleConceptQuestionCount;
+        this.perConceptQuestionCount = perConceptQuestionCount;
+        this.singleConceptTypeCap = singleConceptTypeCap;
         this.askedQuestionLimit = askedQuestionLimit;
-        this.weaknessQuestionsPerPage = weaknessQuestionsPerPage;
+        this.questionsPerPage = questionsPerPage;
         this.eventPublisher = eventPublisher;
         this.questionTypeJudger = questionTypeJudger;
         this.openTypes = typesOf(openTypes);
@@ -150,7 +151,7 @@ public class QuizGenerationWorker {
     private void run(long jobId) {
         GenerationJob job = generationJobRepository.findById(jobId).orElseThrow();
         if (job.kind() == QuizKind.WEAKNESS) {
-            runWeakness(job);
+            runConcepts(job);
             return;
         }
 
@@ -201,59 +202,76 @@ public class QuizGenerationWorker {
         quizWriter.save(job, validated, chunkIdBySeq, conceptIdByNo);
     }
 
-    // 대표 개념이 나온 페이지만 보내 그 개념으로 문제를 낸다.
-    // 대표 개념은 여러 자료의 개념을 묶을 수 있어, 자료마다 따로인 seq 대신 보내는 순서대로 번호를 새로 매긴다.
-    // 문제는 근거 페이지를 가진 원래 자료 개념에 붙여, 약점 퀴즈의 결과도 그 개념의 정답률에 들어가게 한다
-    private void runWeakness(GenerationJob job) {
-        long userConceptId = generationJobRepository.findTargetUserConceptIds(job.id()).getFirst();
-        UserConcept concept = userConceptRepository.findById(userConceptId).orElseThrow();
-        List<ConceptPage> pages = userConceptRepository.findPages(concept.id());
-        if (pages.isEmpty()) {
+    // 학생이 고른 개념들이 나온 페이지만 보내 그 개념들로 문제를 낸다.
+    // 개념이 여러 자료에서 올 수 있어, 자료마다 따로인 seq 대신 보내는 순서대로 페이지 번호를 새로 매긴다.
+    // 두 개념이 같은 페이지에 나오면 페이지는 한 번만 보내고 두 개념의 chunkSeqs 에 함께 넣는다.
+    // 문제는 근거 페이지를 가진 원래 자료 개념에 붙여, 결과가 그 개념의 정답률에 들어가게 한다
+    private void runConcepts(GenerationJob job) {
+        List<Long> userConceptIds = generationJobRepository.findTargetUserConceptIds(job.id());
+        boolean single = userConceptIds.size() == 1;
+
+        List<SourceChunk> chunks = new ArrayList<>();
+        Map<Long, Integer> seqByChunkId = new HashMap<>();
+        Map<Integer, Long> chunkIdBySeq = new HashMap<>();
+        List<AssignedConcept> assignedConcepts = new ArrayList<>();
+        List<ConceptQuota> quotas = new ArrayList<>();
+        // 개념 번호마다, 근거 페이지가 어느 자료 개념의 페이지인지. 대표 개념 하나가 여러 자료 개념을 묶을 수 있어 페이지로 찾는다
+        Map<Integer, Map<Long, Long>> materialConceptIdByChunkIdByNo = new HashMap<>();
+        List<Long> materialConceptIds = new ArrayList<>();
+
+        for (long userConceptId : userConceptIds) {
+            // 업로드 분석이 페이지 없는 개념을 버리고, 생성 중에는 자료 삭제도 막혀 개념마다 페이지가 있다
+            List<ConceptPage> pages = userConceptRepository.findPages(userConceptId);
+            int no = assignedConcepts.size() + 1;
+            UserConcept concept = userConceptRepository.findById(userConceptId).orElseThrow();
+
+            Map<Long, Long> materialConceptIdByChunkId = new HashMap<>();
+            List<Integer> conceptSeqs = new ArrayList<>();
+            for (ConceptPage page : pages) {
+                // 한 페이지에 같은 대표 개념의 자료 개념이 둘 이어져 있으면 먼저 나온 개념에 붙인다
+                if (materialConceptIdByChunkId.putIfAbsent(page.chunkId(), page.materialConceptId()) != null) {
+                    continue;
+                }
+                int seq = seqByChunkId.computeIfAbsent(page.chunkId(), chunkId -> {
+                    int next = chunks.size() + 1;
+                    chunks.add(new SourceChunk(next, page.content()));
+                    chunkIdBySeq.put(next, chunkId);
+                    return next;
+                });
+                conceptSeqs.add(seq);
+                materialConceptIds.add(page.materialConceptId());
+            }
+            materialConceptIdByChunkIdByNo.put(no, materialConceptIdByChunkId);
+
+            // 열어 둔 유형은 일반 퀴즈처럼 모든 개념이 허용한다
+            List<ConceptTag> tags = userConceptRepository.findTags(userConceptId);
+            Set<CognitiveType> allowedTypes = AllowedCognitiveTypes.of(tags);
+            allowedTypes.addAll(openTypes);
+            Set<CognitiveType> allowed = Collections.unmodifiableSet(allowedTypes);
+            assignedConcepts.add(new AssignedConcept(no, concept.name(), concept.description(),
+                    conceptSeqs, tags, 0, allowed));
+
+            // 페이지가 적으면 같은 사실을 돌려 쓰거나 이름표를 부풀려 개수를 채운다. 페이지 수에 맞춰 덜 낸다
+            int questionCount = single ? singleConceptQuestionCount : perConceptQuestionCount;
+            quotas.add(new ConceptQuota(no, Math.min(questionCount, conceptSeqs.size() * questionsPerPage), allowed));
+        }
+        // 그래도 보낼 페이지가 없으면 유형 없는 요청이 생성기에서 알 수 없는 오류로 끝나, 생성기를 부르지 않고 실패로 끝낸다
+        if (chunks.isEmpty()) {
             throw new BusinessException(ErrorCode.NO_VALID_QUESTIONS);
         }
 
-        List<SourceChunk> chunks = new ArrayList<>();
-        Map<Integer, Long> chunkIdBySeq = new HashMap<>();
-        // 한 페이지에 같은 대표 개념의 자료 개념이 둘 이어져 있으면 먼저 나온 개념에 붙인다
-        Map<Long, Long> materialConceptIdByChunkId = new HashMap<>();
-        for (ConceptPage page : pages) {
-            if (materialConceptIdByChunkId.putIfAbsent(page.chunkId(), page.materialConceptId()) != null) {
-                continue;
-            }
-            int seq = chunks.size() + 1;
-            chunks.add(new SourceChunk(seq, page.content()));
-            chunkIdBySeq.put(seq, page.chunkId());
-        }
-
-        List<Long> materialConceptIds = pages.stream().map(ConceptPage::materialConceptId).distinct().toList();
+        // 개념이 하나면 5문제를 한 개념에 내야 해 한 유형에 둘까지 받게 한다. 여럿이면 개념마다 유형을 하나씩 받는다
+        Map<Integer, Map<CognitiveType, Integer>> countsByConceptNo = ConceptAllocation.allocate(quotas,
+                weightFor(job.format(), weightByDifficulty.get(job.difficulty())),
+                single ? singleConceptTypeCap : perConceptTypeCap);
         List<String> askedQuestions = quizRepository.findRecentQuestionContents(
-                job.userId(), materialConceptIds, askedQuestionLimit);
+                job.userId(), materialConceptIds.stream().distinct().toList(), askedQuestionLimit);
 
-        // 개념의 페이지가 적으면 같은 사실을 돌려 쓰거나 이름표를 부풀려 개수를 채운다. 페이지 수에 맞춰 덜 낸다
-        int questionCount = Math.min(weaknessQuestionCount, chunks.size() * weaknessQuestionsPerPage);
-
-        // 허용 유형은 배분과 요청에 함께 쓴다. 배분에 쓴 유형과 생성기, 검증기가 보는 유형이 어긋나지 않게 한 번만 구한다.
-        // 약점 퀴즈는 늘 근거 문제라 기억이 있어 비지 않는다
-        List<ConceptTag> tags = userConceptRepository.findTags(userConceptId);
-        Set<CognitiveType> allowedTypes = AllowedCognitiveTypes.of(tags);
-
-        // 태그가 적은 개념은 상한에 막혀 questionCount 보다 적게 나뉜다. 그 합을 문제 수로 넘긴다
-        Map<CognitiveType, Integer> cognitiveTypeCounts = weaknessCountsOf(allowedTypes, questionCount, job.format());
-        int total = cognitiveTypeCounts.values().stream().mapToInt(Integer::intValue).sum();
-
-        QuizGenerationRequest request = QuizGenerationRequest.forWeakness(
-                chunks,
-                job.format(),
-                job.difficulty(),
-                total,
-                cognitiveTypeCounts,
-                new ConceptFocus(concept.name(), concept.description(), askedQuestions),
-                tags,
-                Collections.unmodifiableSet(allowedTypes)
-        );
+        QuizGenerationRequest request = QuizGenerationRequest.forConcepts(chunks, job.format(), job.difficulty(),
+                assignedConcepts, new ConceptSelection(countsByConceptNo, askedQuestions));
 
         GeneratedQuiz validated = generateAndValidate(request);
-        quizWriter.saveWeakness(job, validated, chunkIdBySeq, materialConceptIdByChunkId);
+        quizWriter.saveConcepts(job, validated, chunkIdBySeq, materialConceptIdByChunkIdByNo);
     }
 
     // 생성은 유형마다 나눠 동시에 부르고, 모은 결과를 원래 요청으로 검사한다.
@@ -285,15 +303,6 @@ public class QuizGenerationWorker {
             }
         }
         return CognitiveMix.allocate(weightFor(format, weightByDifficulty.get(difficulty)), questionCount, caps);
-    }
-
-    // 약점 퀴즈는 개념이 하나라 개념 수로 상한을 셀 수 없다. 허용 유형마다 같은 상한을 두어 한 유형에 몰리지 않게 한다
-    private Map<CognitiveType, Integer> weaknessCountsOf(Set<CognitiveType> allowed, int questionCount, QuizFormat format) {
-        Map<CognitiveType, Integer> caps = new EnumMap<>(CognitiveType.class);
-        for (CognitiveType type : allowed) {
-            caps.put(type, weaknessCapPerType);              // 허용 유형마다 같은 상한
-        }
-        return CognitiveMix.allocate(weightFor(format, weaknessWeight), questionCount, caps);
     }
 
     // OX 면 내지 않는 유형의 가중치를 0 으로 둔다. 가중치 0 인 유형은 재료가 있어도 몫을 받지 않아, 그 몫은 남은 유형이

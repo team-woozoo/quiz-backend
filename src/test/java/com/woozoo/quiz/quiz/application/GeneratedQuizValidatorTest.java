@@ -4,7 +4,7 @@ import com.woozoo.quiz.quiz.domain.CognitiveType;
 import com.woozoo.quiz.quiz.domain.Difficulty;
 import com.woozoo.quiz.quiz.domain.QuizFormat;
 import com.woozoo.quiz.quiz.port.AssignedConcept;
-import com.woozoo.quiz.quiz.port.ConceptFocus;
+import com.woozoo.quiz.quiz.port.ConceptSelection;
 import com.woozoo.quiz.quiz.port.GeneratedOption;
 import com.woozoo.quiz.quiz.port.GeneratedQuestion;
 import com.woozoo.quiz.quiz.port.GeneratedQuiz;
@@ -340,12 +340,13 @@ class GeneratedQuizValidatorTest {
         assertThat(result.questions()).isEmpty();
     }
 
-    // 약점 퀴즈는 겨냥한 개념을 1번으로만 보내, 다른 번호를 가리킨 문제는 같은 규칙으로 빠진다
+    // 고른 개념만 번호로 보내, 보내지 않은 번호를 가리킨 문제는 같은 규칙으로 빠진다
     @Test
-    void 약점_퀴즈는_겨냥한_개념의_문제만_남긴다() {
-        QuizGenerationRequest focused = QuizGenerationRequest.forWeakness(CHUNKS, QuizFormat.OX, Difficulty.NORMAL,
-                10, Map.of(), new ConceptFocus("TCP 연결", "설명", List.of()), List.of(),
+    void 고른_개념으로_내면_보낸_개념의_문제만_남긴다() {
+        AssignedConcept tcp = new AssignedConcept(1, "TCP 연결", "설명", List.of(1, 2), List.of(), 0,
                 EnumSet.of(CognitiveType.REMEMBER));
+        QuizGenerationRequest focused = QuizGenerationRequest.forConcepts(CHUNKS, QuizFormat.OX, Difficulty.NORMAL,
+                List.of(tcp), new ConceptSelection(Map.of(1, Map.of(CognitiveType.REMEMBER, 2)), List.of()));
         GeneratedQuestion otherConcept = new GeneratedQuestion(2, "다른 개념", UDP_QUOTE,
                 CognitiveType.REMEMBER, "해설", oxOptions(), 2);
 

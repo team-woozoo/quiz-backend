@@ -3,7 +3,6 @@ package com.woozoo.quiz.infrastructure.generation;
 import com.woozoo.quiz.concept.domain.ConceptTag;
 import com.woozoo.quiz.quiz.domain.CognitiveType;
 import com.woozoo.quiz.quiz.port.AssignedConcept;
-import com.woozoo.quiz.quiz.port.ConceptFocus;
 import com.woozoo.quiz.quiz.port.ConceptSelection;
 import com.woozoo.quiz.quiz.port.QuizGenerationRequest;
 import com.woozoo.quiz.quiz.port.SourceChunk;
@@ -14,7 +13,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 // 요청마다 LLM 에 보낼 user 메시지를 만든다. 규칙은 system 프롬프트(prompts/quiz-generation-system.md)에 있고,
-// 여기에는 강의 자료와, 이번 요청의 개념(약점 퀴즈나 고른 개념이면 이미 낸 문제도)과 조건만 넣는다.
+// 여기에는 강의 자료와, 이번 요청의 개념(고른 개념이면 이미 낸 문제도)과 조건만 넣는다.
 // 자료와 나머지를 다른 메시지로 나눈다. 유형마다 따로 부르는 몫들은 프롬프트와 자료가 같고 개념과 조건만 달라,
 // 같은 부분을 앞에 두어야 그 앞부분을 캐시로 나눠 쓸 수 있다.
 // 태그는 모델이 구획을 나눠 읽게 하는 표시일 뿐 XML 로 파싱하지 않는다. 그래서 원문을 이스케이프하지 않는다.
@@ -32,10 +31,8 @@ final class QuizGenerationUserMessage {
         StringBuilder instructions = new StringBuilder();
         if (request.selection() != null) {
             appendSelectedConcepts(instructions, request.assignedConcepts(), request.selection());
-        } else if (request.focus() == null) {
-            appendConcepts(instructions, request);
         } else {
-            appendFocus(instructions, request.focus(), request.assignedConcepts().getFirst());
+            appendConcepts(instructions, request);
         }
         appendConditions(instructions, request);
         return new Parts(material.toString(), instructions.toString());
@@ -102,19 +99,8 @@ final class QuizGenerationUserMessage {
         return types.stream().map(CognitiveType::name).collect(Collectors.joining(","));
     }
 
-    // 약점 퀴즈는 개념 하나로만 내고, 이미 낸 문제는 피할 목록으로 준다. 근거로 쓰지 않게 원문과 다른 태그에 둔다.
-    // 태그와 허용 유형은 요청이 1번 배정 개념에 담은 값을 쓴다. 검증기도 같은 값으로 검사한다
-    private static void appendFocus(StringBuilder message, ConceptFocus focus, AssignedConcept focusConcept) {
-        message.append("<focus_concept tags=\"").append(tagsOf(focusConcept.tags()))
-                .append("\" allowedTypes=\"").append(typesOf(focusConcept.allowedTypes())).append("\">\n")
-                .append("name: ").append(focus.name()).append('\n')
-                .append("description: ").append(focus.description()).append('\n')
-                .append("</focus_concept>\n\n");
-        appendAskedQuestions(message, focus.askedQuestions());
-    }
-
     // 고른 개념들은 <concepts> 와 다른 태그에 둔다. <concepts> 는 개념마다 이미 낸 문제 수(askedCount)를 보내고,
-    // 여기서는 낼 문제 수를 count 로 보낸다. 이미 낸 문제는 개념마다 나누지 않고 한 목록으로 준다
+    // 여기서는 낼 문제 수를 count 로 보낸다. 이미 낸 문제는 근거로 쓰지 않게 원문과 다른 태그에 두고, 개념마다 나누지 않고 한 목록으로 준다
     private static void appendSelectedConcepts(StringBuilder message, List<AssignedConcept> concepts,
                                                ConceptSelection selection) {
         message.append("<selected_concepts>\n");

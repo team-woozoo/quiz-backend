@@ -3,7 +3,7 @@ package com.woozoo.quiz.infrastructure.generation;
 import com.woozoo.quiz.quiz.domain.Difficulty;
 import com.woozoo.quiz.quiz.domain.QuizFormat;
 import com.woozoo.quiz.quiz.port.AssignedConcept;
-import com.woozoo.quiz.quiz.port.ConceptFocus;
+import com.woozoo.quiz.quiz.port.ConceptSelection;
 import com.woozoo.quiz.quiz.port.GeneratedOption;
 import com.woozoo.quiz.quiz.port.GeneratedQuestion;
 import com.woozoo.quiz.quiz.port.GeneratedQuiz;
@@ -123,15 +123,20 @@ class FakeQuizGenerationAdapterTest {
         });
     }
 
-    // 약점 퀴즈는 겨냥한 개념 하나가 보낸 페이지를 모두 가져, 모든 문제가 1번을 가리킨다
+    // 고른 개념으로 낼 때는 보낸 페이지가 모두 고른 개념의 페이지라, 문제마다 그 페이지를 가진 개념을 가리킨다
     @Test
-    void 약점_퀴즈는_모든_문제가_1번_개념을_가리킨다() {
-        QuizGenerationRequest request = QuizGenerationRequest.forWeakness(CHUNKS, QuizFormat.OX, Difficulty.NORMAL,
-                10, Map.of(), new ConceptFocus("전송 계층", "설명", List.of()), List.of(), EnumSet.of(CognitiveType.REMEMBER));
+    void 고른_개념으로_내면_문제마다_그_페이지의_개념을_가리킨다() {
+        List<AssignedConcept> concepts = List.of(
+                new AssignedConcept(1, "TCP", "설명", List.of(1, 2), List.of(), 0, EnumSet.of(CognitiveType.REMEMBER)),
+                new AssignedConcept(2, "IP", "설명", List.of(3, 4), List.of(), 0, EnumSet.of(CognitiveType.REMEMBER)));
+        QuizGenerationRequest request = QuizGenerationRequest.forConcepts(CHUNKS, QuizFormat.OX, Difficulty.NORMAL,
+                concepts, new ConceptSelection(Map.of(
+                        1, Map.of(CognitiveType.REMEMBER, 2),
+                        2, Map.of(CognitiveType.REMEMBER, 2)), List.of()));
 
         GeneratedQuiz quiz = adapter.generateQuiz(request);
 
-        assertThat(questionsOf(quiz)).hasSize(4).extracting(GeneratedQuestion::conceptNo).containsOnly(1);
+        assertThat(questionsOf(quiz)).hasSize(4).extracting(GeneratedQuestion::conceptNo).containsExactly(1, 1, 2, 2);
         assertGroundedInChunks(quiz, request);
     }
 
