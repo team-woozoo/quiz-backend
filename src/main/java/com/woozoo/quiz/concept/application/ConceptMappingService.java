@@ -8,7 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 // 자료 개념을 사용자 대표 개념에 잇는다. 지금(MVP 1)은 비슷한 개념을 찾지 않고 자료 개념마다 대표 개념을 하나씩 만든다.
-// 생성 때 바로 잇지 않고, 대표 개념이 필요한 약점 퀴즈를 요청할 때 아직 없으면 만든다
+// 생성 때 바로 잇지 않고, 대표 개념이 필요한 개념 퀴즈를 요청할 때 아직 없으면 만든다
 @Service
 public class ConceptMappingService {
 
