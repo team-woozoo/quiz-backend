@@ -7,7 +7,9 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -44,5 +46,19 @@ public class MaterialController {
     public UploadMaterialResponse upload(@AuthenticationPrincipal Long userId,
                                          @Valid @ModelAttribute UploadMaterialRequest request) throws IOException {
         return new UploadMaterialResponse(materialService.upload(request.toCommand(userId)));
+    }
+
+    // 지울 것이 남지 않아 본문 없이 204 로 답한다
+    @Operation(operationId = "deleteMaterial", summary = "자료 삭제",
+            description = """
+                    내 자료를 지운다. 이 자료로 만든 퀴즈와 문제, 그 문제의 제출 기록과 오답 노트도 함께 지워지고 되돌릴 수 없다.
+                    학습 분석(블룸 유형별 정답률, 약한 개념)에서도 이 자료의 문제가 빠진다.
+                    약점 퀴즈와 오답 노트 복습 기록은 다른 자료의 문제가 남아 있으면 그 문제만 남기고, 남는 문제가 없으면 함께 지운다.
+                    이 자료로 퀴즈를 만드는 중이거나 약점 퀴즈를 만드는 중이면 거부한다. 생성이 끝난 뒤 다시 시도하면 된다.
+                    오류: MATERIAL_NOT_FOUND(404, 없거나 남의 자료), GENERATION_IN_PROGRESS(409, 생성 중), UNAUTHORIZED(401)""")
+    @DeleteMapping("/{materialId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@AuthenticationPrincipal Long userId, @PathVariable long materialId) {
+        materialService.delete(userId, materialId);
     }
 }

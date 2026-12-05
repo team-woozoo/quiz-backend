@@ -1,5 +1,6 @@
 package com.woozoo.quiz.quiz.persistence;
 
+import com.woozoo.quiz.material.port.EmptyWeaknessQuizCleaner;
 import com.woozoo.quiz.quiz.domain.NewQuestion;
 import com.woozoo.quiz.quiz.domain.NewQuiz;
 import com.woozoo.quiz.quiz.domain.StoredOption;
@@ -13,7 +14,7 @@ import java.util.List;
 import java.util.Optional;
 
 @Repository
-public class QuizRepository {
+public class QuizRepository implements EmptyWeaknessQuizCleaner {
 
     private final JdbcClient jdbcClient;
 
@@ -157,5 +158,19 @@ public class QuizRepository {
                 .param("quizId", quizId)
                 .query(StoredOption.class)
                 .list();
+    }
+
+    // 자료를 지우면 그 자료의 문제는 함께 지워지지만, 약점 퀴즈는 자료를 가리키지 않아 문제 없는 퀴즈로 남는다.
+    // 그런 퀴즈를 지운다. 대상 개념(weakness_target)과 제출은 퀴즈를 따라 지워진다
+    @Override
+    public int deleteEmptyWeaknessQuizzes(long userId) {
+        return jdbcClient.sql("""
+                        DELETE FROM quiz q
+                        WHERE q.user_id = :userId
+                          AND q.kind = 'WEAKNESS'
+                          AND NOT EXISTS (SELECT 1 FROM question WHERE quiz_id = q.id)
+                        """)
+                .param("userId", userId)
+                .update();
     }
 }

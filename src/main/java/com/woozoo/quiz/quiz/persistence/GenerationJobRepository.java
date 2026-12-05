@@ -1,6 +1,7 @@
 package com.woozoo.quiz.quiz.persistence;
 
 import com.woozoo.quiz.global.error.ErrorCode;
+import com.woozoo.quiz.material.port.GenerationInProgressChecker;
 import com.woozoo.quiz.quiz.domain.GenerationJob;
 import com.woozoo.quiz.quiz.domain.GenerationStatus;
 import com.woozoo.quiz.quiz.domain.NewGenerationJob;
@@ -13,7 +14,7 @@ import java.util.Optional;
 
 // 상태를 바꾸는 메서드는 이전 상태를 WHERE 에 넣는다. 같은 작업에 두 번 와도 DB 가 하나만 통과시킨다
 @Repository
-public class GenerationJobRepository {
+public class GenerationJobRepository implements GenerationInProgressChecker {
 
     private final JdbcClient jdbcClient;
 
@@ -111,6 +112,24 @@ public class GenerationJobRepository {
                 // Postgres 드라이버가 Instant 의 SQL 타입을 추론하지 못해 OffsetDateTime 으로 바꿔 넘긴다
                 .param("since", since.atOffset(ZoneOffset.UTC))
                 .query(Long.class)
+                .single();
+    }
+
+    // 생성은 자료를 읽은 뒤 그 자료를 가리키는 문제를 저장해, 그 사이 자료가 지워지면 저장이 외래 키에 걸린다.
+    // 약점 작업은 material_id 가 비어 어느 자료의 개념을 읽는지 알 수 없어, 진행 중이면 어느 자료든 막는다.
+    // 사용자당 진행 중인 작업은 하나뿐이라(uq_generation_job_in_progress) 오래 막히지 않는다
+    @Override
+    public boolean existsInProgress(Long userId, long materialId) {
+        return jdbcClient.sql("""
+                SELECT EXISTS (SELECT 1
+                FROM generation_job
+                WHERE user_id = :userId
+                AND status IN ('PENDING', 'PROCESSING')
+                AND (material_id = :materialId OR kind = 'WEAKNESS'))
+                """)
+                .param("userId", userId)
+                .param("materialId", materialId)
+                .query(Boolean.class)
                 .single();
     }
 }
