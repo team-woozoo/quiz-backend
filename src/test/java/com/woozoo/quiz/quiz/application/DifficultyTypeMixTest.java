@@ -44,7 +44,8 @@ import static org.mockito.Mockito.verify;
         "quiz.generation.cognitive-weight.normal=REMEMBER:2,UNDERSTAND:2,APPLY:2,ANALYZE:2,EVALUATE:2",
         "quiz.generation.cognitive-weight.hard=REMEMBER:1,UNDERSTAND:1,APPLY:3,ANALYZE:3,EVALUATE:2",
         "quiz.generation.question-count=10",
-        "quiz.generation.per-concept-cap=1"
+        "quiz.generation.per-concept-cap=1",
+        "quiz.generation.ox-skipped-types=ANALYZE,EVALUATE"
 })
 @Transactional
 class DifficultyTypeMixTest {
@@ -91,12 +92,20 @@ class DifficultyTypeMixTest {
     }
 
     private long request(long materialId, Difficulty difficulty) {
+        return request(materialId, difficulty, QuizFormat.MULTIPLE_CHOICE);
+    }
+
+    private long request(long materialId, Difficulty difficulty, QuizFormat format) {
         return quizGenerationService.requestGeneration(
-                new GenerateQuizCommand(userId, materialId, QuizFormat.MULTIPLE_CHOICE, difficulty));
+                new GenerateQuizCommand(userId, materialId, format, difficulty));
     }
 
     private QuizGenerationRequest sentRequest(long materialId, Difficulty difficulty) {
-        request(materialId, difficulty);
+        return sentRequest(materialId, difficulty, QuizFormat.MULTIPLE_CHOICE);
+    }
+
+    private QuizGenerationRequest sentRequest(long materialId, Difficulty difficulty, QuizFormat format) {
+        request(materialId, difficulty, format);
         ArgumentCaptor<QuizGenerationRequest> sent = ArgumentCaptor.forClass(QuizGenerationRequest.class);
         verify(parallelQuizGenerator).generate(sent.capture());
         return sent.getValue();
@@ -142,6 +151,25 @@ class DifficultyTypeMixTest {
 
         assertThat(sent.assignedConcepts()).hasSize(3)
                 .allSatisfy(concept -> assertThat(concept.allowedTypes()).containsExactly(CognitiveType.REMEMBER));
+    }
+
+    // OX 는 분석과 평가를 내지 않고, 그 몫을 남은 유형이 나눠 받는다. 재료가 넉넉해도 같다
+    @Test
+    void OX_는_분석과_평가를_빼고_남은_유형에_문제_수를_나눈다() {
+        QuizGenerationRequest sent = sentRequest(richMaterial(), Difficulty.HARD, QuizFormat.OX);
+
+        assertThat(sent.cognitiveTypeCounts())
+                .containsOnlyKeys(CognitiveType.REMEMBER, CognitiveType.UNDERSTAND, CognitiveType.APPLY);
+        assertThat(sent.questionCount()).isEqualTo(10);
+    }
+
+    // 개념의 허용 유형은 그대로 둔다. 판정이 분석으로 본 OX 문제도 그 유형으로 저장된다
+    @Test
+    void OX_여도_개념의_허용_유형은_줄이지_않는다() {
+        QuizGenerationRequest sent = sentRequest(richMaterial(), Difficulty.NORMAL, QuizFormat.OX);
+
+        assertThat(sent.assignedConcepts()).allSatisfy(concept -> assertThat(concept.allowedTypes())
+                .contains(CognitiveType.ANALYZE, CognitiveType.EVALUATE));
     }
 
     // 분석과 평가의 재료가 없는 자료는 그 몫을 재료가 있는 유형이 나눠 받는다

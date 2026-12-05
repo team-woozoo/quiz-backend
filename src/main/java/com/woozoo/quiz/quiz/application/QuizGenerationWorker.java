@@ -13,6 +13,7 @@ import com.woozoo.quiz.material.persistence.MaterialRepository;
 import com.woozoo.quiz.quiz.domain.CognitiveType;
 import com.woozoo.quiz.quiz.domain.Difficulty;
 import com.woozoo.quiz.quiz.domain.GenerationJob;
+import com.woozoo.quiz.quiz.domain.QuizFormat;
 import com.woozoo.quiz.quiz.domain.QuizKind;
 import com.woozoo.quiz.quiz.persistence.GenerationJobRepository;
 import com.woozoo.quiz.quiz.persistence.QuizRepository;
@@ -63,6 +64,8 @@ public class QuizGenerationWorker {
     private final QuestionTypeJudger questionTypeJudger;
     // 태그와 상관없이 모든 개념이 허용하는 유형. 개념 여럿을 엮어야 나오는 유형을 태그로 막지 않는지 시험할 때 쓴다
     private final Set<CognitiveType> openTypes;
+    // OX 에서 내지 않는 유형. 문장 하나의 참거짓만 가리는 형식이라 원인을 가려내거나 대안을 저울질하는 판단이 문장에 미리 들어간다
+    private final Set<CognitiveType> oxSkippedTypes;
 
     public QuizGenerationWorker(GenerationJobRepository generationJobRepository,
                                 MaterialRepository materialRepository,
@@ -83,7 +86,8 @@ public class QuizGenerationWorker {
                                 @Value("${quiz.generation.weakness.asked-question-limit}") int askedQuestionLimit,
                                 @Value("${quiz.generation.weakness.questions-per-page}") int weaknessQuestionsPerPage,
                                 ApplicationEventPublisher eventPublisher, QuestionTypeJudger questionTypeJudger,
-                                @Value("${quiz.generation.open-types:}") String openTypes) {
+                                @Value("${quiz.generation.open-types:}") String openTypes,
+                                @Value("${quiz.generation.ox-skipped-types:}") String oxSkippedTypes) {
         this.generationJobRepository = generationJobRepository;
         this.materialRepository = materialRepository;
         this.materialConceptRepository = materialConceptRepository;
@@ -108,6 +112,7 @@ public class QuizGenerationWorker {
         this.eventPublisher = eventPublisher;
         this.questionTypeJudger = questionTypeJudger;
         this.openTypes = typesOf(openTypes);
+        this.oxSkippedTypes = typesOf(oxSkippedTypes);
     }
 
     // 쉼표로 나눈 유형 이름이다. 비어 있으면 열어 둔 유형이 없다
@@ -176,7 +181,7 @@ public class QuizGenerationWorker {
         }
 
         // 재료가 모자라면 유형별 개수의 합이 설정한 문제 수보다 작다. 생성기와 검증기가 같은 수를 보게 합을 문제 수로 넘긴다
-        Map<CognitiveType, Integer> cognitiveTypeCounts = cognitiveTypeCountsOf(assignedConcepts, job.difficulty());
+        Map<CognitiveType, Integer> cognitiveTypeCounts = cognitiveTypeCountsOf(assignedConcepts, job.difficulty(), job.format());
         int total = cognitiveTypeCounts.values().stream().mapToInt(Integer::intValue).sum();
 
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(
@@ -232,7 +237,7 @@ public class QuizGenerationWorker {
         Set<CognitiveType> allowedTypes = AllowedCognitiveTypes.of(tags);
 
         // 태그가 적은 개념은 상한에 막혀 questionCount 보다 적게 나뉜다. 그 합을 문제 수로 넘긴다
-        Map<CognitiveType, Integer> cognitiveTypeCounts = weaknessCountsOf(allowedTypes, questionCount);
+        Map<CognitiveType, Integer> cognitiveTypeCounts = weaknessCountsOf(allowedTypes, questionCount, job.format());
         int total = cognitiveTypeCounts.values().stream().mapToInt(Integer::intValue).sum();
 
         QuizGenerationRequest request = QuizGenerationRequest.forWeakness(
@@ -271,22 +276,33 @@ public class QuizGenerationWorker {
     // 유형마다 그 유형을 허용하는 개념 수만큼 재료가 있다고 보고, 난이도 가중치로 나눈다.
     // 개념 하나가 같은 유형을 몇 문제 받치는지는 perConceptCap 으로 정한다
     private Map<CognitiveType, Integer> cognitiveTypeCountsOf(List<AssignedConcept> assignedConcepts,
-                                                              Difficulty difficulty) {
+                                                              Difficulty difficulty, QuizFormat format) {
         Map<CognitiveType, Integer> caps = new EnumMap<>(CognitiveType.class);
         for (AssignedConcept assignedConcept : assignedConcepts) {
             for (CognitiveType type : assignedConcept.allowedTypes()) {
                 caps.merge(type, perConceptCap, Integer::sum);
             }
         }
-        return CognitiveMix.allocate(weightByDifficulty.get(difficulty), questionCount, caps);
+        return CognitiveMix.allocate(weightFor(format, weightByDifficulty.get(difficulty)), questionCount, caps);
     }
 
     // 약점 퀴즈는 개념이 하나라 개념 수로 상한을 셀 수 없다. 허용 유형마다 같은 상한을 두어 한 유형에 몰리지 않게 한다
-    private Map<CognitiveType, Integer> weaknessCountsOf(Set<CognitiveType> allowed, int questionCount) {
+    private Map<CognitiveType, Integer> weaknessCountsOf(Set<CognitiveType> allowed, int questionCount, QuizFormat format) {
         Map<CognitiveType, Integer> caps = new EnumMap<>(CognitiveType.class);
         for (CognitiveType type : allowed) {
             caps.put(type, weaknessCapPerType);              // 허용 유형마다 같은 상한
         }
-        return CognitiveMix.allocate(weaknessWeight, questionCount, caps);
+        return CognitiveMix.allocate(weightFor(format, weaknessWeight), questionCount, caps);
+    }
+
+    // OX 면 내지 않는 유형의 가중치를 0 으로 둔다. 가중치 0 인 유형은 재료가 있어도 몫을 받지 않아, 그 몫은 남은 유형이
+    // 비율대로 나눠 받는다. 개념의 허용 유형은 그대로라 판정이 그 유형으로 본 문제는 그대로 저장한다
+    private Map<CognitiveType, Integer> weightFor(QuizFormat format, Map<CognitiveType, Integer> weight) {
+        if (format != QuizFormat.OX || oxSkippedTypes.isEmpty()) {
+            return weight;
+        }
+        Map<CognitiveType, Integer> skipped = new EnumMap<>(weight);
+        oxSkippedTypes.forEach(type -> skipped.put(type, 0));
+        return skipped;
     }
 }
