@@ -54,7 +54,7 @@ public class QuizGenerationWorker {
     private final QuizWriter quizWriter;
     private final Map<Difficulty, Map<CognitiveType, Integer>> weightByDifficulty;
     private final int questionCount;
-    private final int perConceptCap;
+    private final int perConceptTypeCap;
     private final int weaknessQuestionCount;
     private final Map<CognitiveType, Integer> weaknessWeight;
     private final int weaknessCapPerType;
@@ -79,7 +79,7 @@ public class QuizGenerationWorker {
                                 @Value("${quiz.generation.cognitive-weight.normal}") String normalWeight,
                                 @Value("${quiz.generation.cognitive-weight.hard}") String hardWeight,
                                 @Value("${quiz.generation.question-count}") int questionCount,
-                                @Value("${quiz.generation.per-concept-cap}") int perConceptCap,
+                                @Value("${quiz.generation.per-concept-type-cap}") int perConceptTypeCap,
                                 @Value("${quiz.generation.weakness.question-count}") int weaknessQuestionCount,
                                 @Value("${quiz.generation.weakness.cognitive-weight}") String weaknessWeight,
                                 @Value("${quiz.generation.weakness.cap-per-type}") int weaknessCapPerType,
@@ -103,7 +103,7 @@ public class QuizGenerationWorker {
                 Difficulty.HARD, CognitiveMix.parse(hardWeight)
         );
         this.questionCount = questionCount;
-        this.perConceptCap = perConceptCap;
+        this.perConceptTypeCap = perConceptTypeCap;
         this.weaknessQuestionCount = weaknessQuestionCount;
         this.weaknessWeight = CognitiveMix.parse(weaknessWeight);
         this.weaknessCapPerType = weaknessCapPerType;
@@ -275,13 +275,13 @@ public class QuizGenerationWorker {
     }
 
     // 유형마다 그 유형을 허용하는 개념 수만큼 재료가 있다고 보고, 난이도 가중치로 나눈다.
-    // 개념 하나가 같은 유형을 몇 문제 받치는지는 perConceptCap 으로 정한다
+    // 개념 하나가 같은 유형을 몇 문제 받치는지는 perConceptTypeCap 으로 정한다
     private Map<CognitiveType, Integer> cognitiveTypeCountsOf(List<AssignedConcept> assignedConcepts,
                                                               Difficulty difficulty, QuizFormat format) {
         Map<CognitiveType, Integer> caps = new EnumMap<>(CognitiveType.class);
         for (AssignedConcept assignedConcept : assignedConcepts) {
             for (CognitiveType type : assignedConcept.allowedTypes()) {
-                caps.merge(type, perConceptCap, Integer::sum);
+                caps.merge(type, perConceptTypeCap, Integer::sum);
             }
         }
         return CognitiveMix.allocate(weightFor(format, weightByDifficulty.get(difficulty)), questionCount, caps);

@@ -44,7 +44,7 @@ import static org.mockito.Mockito.verify;
         "quiz.generation.cognitive-weight.normal=REMEMBER:2,UNDERSTAND:2,APPLY:2,ANALYZE:2,EVALUATE:2",
         "quiz.generation.cognitive-weight.hard=REMEMBER:1,UNDERSTAND:1,APPLY:3,ANALYZE:3,EVALUATE:2",
         "quiz.generation.question-count=10",
-        "quiz.generation.per-concept-cap=1",
+        "quiz.generation.per-concept-type-cap=1",
         "quiz.generation.ox-skipped-types=ANALYZE,EVALUATE"
 })
 @Transactional
