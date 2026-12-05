@@ -45,7 +45,9 @@ import static org.mockito.Mockito.verify;
         "quiz.generation.cognitive-weight.hard=REMEMBER:1,UNDERSTAND:1,APPLY:3,ANALYZE:3,EVALUATE:2",
         "quiz.generation.question-count=10",
         "quiz.generation.per-concept-type-cap=1",
-        "quiz.generation.ox-skipped-types=ANALYZE,EVALUATE"
+        "quiz.generation.ox-skipped-types=ANALYZE,EVALUATE",
+        // 태그로 정하는 유형을 본다. 열어 둔 유형은 OpenCognitiveTypesTest 가 본다
+        "quiz.generation.open-types="
 })
 @Transactional
 class DifficultyTypeMixTest {

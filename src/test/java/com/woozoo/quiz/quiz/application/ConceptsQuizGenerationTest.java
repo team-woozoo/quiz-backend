@@ -163,8 +163,9 @@ class ConceptsQuizGenerationTest {
             assertThat(concept.name()).isEqualTo("TCP 연결 과정");
             assertThat(concept.chunkSeqs()).containsExactly(1, 2);
             assertThat(concept.tags()).containsExactly(ConceptTag.CONTRAST, ConceptTag.RULE);
-            assertThat(concept.allowedTypes())
-                    .containsExactly(CognitiveType.REMEMBER, CognitiveType.UNDERSTAND, CognitiveType.APPLY);
+            // 태그가 연 기억·이해·적용에, 모든 개념에 열어 둔 분석·평가가 더해진다
+            assertThat(concept.allowedTypes()).containsExactly(CognitiveType.REMEMBER, CognitiveType.UNDERSTAND,
+                    CognitiveType.APPLY, CognitiveType.ANALYZE, CognitiveType.EVALUATE);
         });
         assertThat(request.selection().countOf(1)).isEqualTo(singleQuestionCount);
         assertThat(request.selection().askedQuestions()).containsExactly("이미 낸 TCP 문제 2", "이미 낸 TCP 문제 1");

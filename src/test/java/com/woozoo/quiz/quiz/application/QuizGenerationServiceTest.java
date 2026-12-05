@@ -149,10 +149,11 @@ class QuizGenerationServiceTest {
     void 객관식은_문제마다_보기_4개를_저장한다() {
         long quizId = quizGenerationService.getJob(userId, request(QuizFormat.MULTIPLE_CHOICE)).quizId();
 
+        assertThat(count("SELECT count(*) FROM question WHERE quiz_id = :id", quizId)).isPositive();
         assertThat(count("""
                 SELECT count(*) FROM question_option o JOIN question q ON q.id = o.question_id
                 WHERE q.quiz_id = :id
-                """, quizId)).isEqualTo(12);
+                """, quizId)).isEqualTo(4 * count("SELECT count(*) FROM question WHERE quiz_id = :id", quizId));
     }
 
     @Test
