@@ -16,6 +16,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 
 @Service
@@ -29,19 +30,22 @@ public class QuizGenerationService {
     private final QuizGenerationWorker quizGenerationWorker;
     private final Clock clock;
     private final long dailyLimit;
+    private final int maxConceptCount;
 
     public QuizGenerationService(MaterialRepository materialRepository,
                                  ConceptMappingService conceptMappingService,
                                  GenerationJobRepository generationJobRepository,
                                  QuizGenerationWorker quizGenerationWorker,
                                  Clock clock,
-                                 @Value("${quiz.generation.daily-limit}") long dailyLimit) {
+                                 @Value("${quiz.generation.daily-limit}") long dailyLimit,
+                                 @Value("${quiz.generation.concepts.max-count}") int maxConceptCount) {
         this.materialRepository = materialRepository;
         this.conceptMappingService = conceptMappingService;
         this.generationJobRepository = generationJobRepository;
         this.quizGenerationWorker = quizGenerationWorker;
         this.clock = clock;
         this.dailyLimit = dailyLimit;
+        this.maxConceptCount = maxConceptCount;
     }
 
     public long requestGeneration(GenerateQuizCommand command) {
@@ -53,12 +57,23 @@ public class QuizGenerationService {
                 command.userId(), command.materialId(), QuizKind.NORMAL, command.format(), command.difficulty()));
     }
 
-    // 개념을 대표 개념에 이은 뒤 일반 생성과 같은 한도와 진행 중 제한을 거쳐 작업을 만든다.
-    // 잇기는 따로 커밋된다. 그 뒤 한도에 걸려도 대표 개념은 남지만, 다음 요청이 그대로 다시 쓴다
-    public long requestWeaknessGeneration(GenerateWeaknessQuizCommand command) {
-        long userConceptId = conceptMappingService.mapToUserConcept(command.materialConceptId(), command.userId());
+    // 고른 개념들을 대표 개념에 이은 뒤 일반 생성과 같은 한도와 진행 중 제한을 거쳐 작업을 하나 만든다.
+    // 개념마다 따로 요청하면 진행 중 작업 제한과 하루 횟수에 바로 걸려, 여러 개념을 한 퀴즈로 만든다.
+    // 잇기는 개념마다 따로 커밋된다. 그 뒤 다른 개념이나 한도에 걸려도 이은 대표 개념은 남지만, 다음 요청이 그대로 다시 쓴다
+    public long requestConceptsGeneration(GenerateConceptsQuizCommand command) {
+        List<Long> materialConceptIds = command.materialConceptIds();
+        // 같은 개념이 두 번 오면 그 개념에 문제가 몰리고, 작업 대상의 기본 키에도 걸린다
+        if (materialConceptIds.isEmpty() || materialConceptIds.size() > maxConceptCount
+                || materialConceptIds.stream().distinct().count() != materialConceptIds.size()) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+        // 대표 개념 하나가 여러 자료 개념을 묶을 수 있어, 서로 다른 자료 개념이 같은 대표 개념으로 이어질 수 있다
+        List<Long> userConceptIds = materialConceptIds.stream()
+                .map(materialConceptId -> conceptMappingService.mapToUserConcept(materialConceptId, command.userId()))
+                .distinct()
+                .toList();
         return startJob(new NewGenerationJob(
-                command.userId(), null, QuizKind.WEAKNESS, command.format(), command.difficulty(), userConceptId));
+                command.userId(), null, QuizKind.WEAKNESS, command.format(), command.difficulty(), userConceptIds));
     }
 
     // 세고 넣는 사이에 트랜잭션을 두지 않는다.
@@ -72,7 +87,8 @@ public class QuizGenerationService {
         try {
             jobId = generationJobRepository.create(newGenerationJob);
         } catch (DuplicateKeyException e) {
-            // generation_job 의 유니크 제약은 진행 중 작업 인덱스(V2) 하나뿐이라, 중복이면 진행 중인 작업이 있다는 뜻이다
+            // generation_job 의 유니크 제약은 진행 중 작업 인덱스(V2) 하나뿐이라, 중복이면 진행 중인 작업이 있다는 뜻이다.
+            // 작업 대상의 기본 키는 대표 개념을 중복 없이 넘겨 걸리지 않는다
             throw new BusinessException(ErrorCode.GENERATION_IN_PROGRESS, e);
         }
         quizGenerationWorker.generate(jobId);

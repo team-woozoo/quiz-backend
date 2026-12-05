@@ -69,30 +69,13 @@ class QuizGenerationRequestTest {
     }
 
     @Test
-    void 자료_형식_난이도는_그대로_넘기고_일반_퀴즈면_focus_는_비어_있다() {
+    void 자료_형식_난이도는_그대로_넘기고_일반_퀴즈면_selection_은_비어_있다() {
         QuizGenerationRequest typed = normal().forType(CognitiveType.UNDERSTAND);
 
         assertThat(typed.chunks()).isEqualTo(CHUNKS);
         assertThat(typed.format()).isEqualTo(QuizFormat.MULTIPLE_CHOICE);
         assertThat(typed.difficulty()).isEqualTo(Difficulty.NORMAL);
-        assertThat(typed.focus()).isNull();
-    }
-
-    @Test
-    void 약점_퀴즈는_겨냥한_개념과_focus_를_그대로_둔다() {
-        ConceptFocus focus = new ConceptFocus("혼잡 제어", "보내는 양을 조절한다.", List.of("혼잡 제어는 무엇을 줄이는가?"));
-        Map<CognitiveType, Integer> counts = new EnumMap<>(CognitiveType.class);
-        counts.put(CognitiveType.REMEMBER, 2);
-        counts.put(CognitiveType.APPLY, 1);
-        QuizGenerationRequest weakness = QuizGenerationRequest.forWeakness(CHUNKS, QuizFormat.OX, Difficulty.EASY, 3,
-                counts, focus, List.of(ConceptTag.RULE), EnumSet.of(CognitiveType.REMEMBER, CognitiveType.APPLY));
-
-        QuizGenerationRequest typed = weakness.forType(CognitiveType.APPLY);
-
-        assertThat(typed.focus()).isEqualTo(focus);
-        assertThat(typed.assignedConcepts()).isEqualTo(weakness.assignedConcepts());
-        assertThat(typed.questionCount()).isEqualTo(1);
-        assertThat(typed.cognitiveTypeCounts()).containsExactly(Map.entry(CognitiveType.APPLY, 1));
+        assertThat(typed.selection()).isNull();
     }
 
     @Test
@@ -104,6 +87,48 @@ class QuizGenerationRequestTest {
         assertThat(request.questionCount()).isEqualTo(6);
         assertThat(request.cognitiveTypeCounts()).isEqualTo(counts());
         assertThat(request.assignedConcepts()).containsExactly(TCP, UDP, CONGESTION);
+    }
+
+    // 1번에 기억 1·적용 1, 3번에 기억 1·이해 1·적용 1 을 배분했다. 2번(UDP)은 고르지 않았다
+    private static QuizGenerationRequest selected() {
+        Map<Integer, Map<CognitiveType, Integer>> countsByConceptNo = Map.of(
+                1, Map.of(CognitiveType.REMEMBER, 1, CognitiveType.APPLY, 1),
+                3, Map.of(CognitiveType.REMEMBER, 1, CognitiveType.UNDERSTAND, 1, CognitiveType.APPLY, 1));
+        return QuizGenerationRequest.forConcepts(CHUNKS, QuizFormat.MULTIPLE_CHOICE, Difficulty.NORMAL,
+                List.of(TCP, CONGESTION), new ConceptSelection(countsByConceptNo, List.of("이미 낸 문제")));
+    }
+
+    @Test
+    void 고른_개념의_배분을_더해_문제_수와_유형별_개수를_정한다() {
+        QuizGenerationRequest request = selected();
+
+        assertThat(request.questionCount()).isEqualTo(5);
+        assertThat(request.cognitiveTypeCounts()).containsExactly(
+                Map.entry(CognitiveType.REMEMBER, 2),
+                Map.entry(CognitiveType.UNDERSTAND, 1),
+                Map.entry(CognitiveType.APPLY, 2));
+        assertThat(request.selection()).isNotNull();
+    }
+
+    // 3번 개념도 기억을 허용하지만 이해는 1번에 배분하지 않았다. 허용 유형이 아니라 배분으로 거른다
+    @Test
+    void 고른_개념은_그_유형을_배분받은_개념만_남긴다() {
+        QuizGenerationRequest typed = selected().forType(CognitiveType.UNDERSTAND);
+
+        assertThat(typed.assignedConcepts()).containsExactly(CONGESTION);
+        assertThat(typed.questionCount()).isEqualTo(1);
+        assertThat(typed.selection().countOf(3)).isEqualTo(1);
+        assertThat(typed.selection().countOf(1)).isZero();
+        assertThat(typed.selection().askedQuestions()).containsExactly("이미 낸 문제");
+    }
+
+    @Test
+    void 고른_개념을_나누면_개념마다_그_유형의_수만_남는다() {
+        QuizGenerationRequest typed = selected().forType(CognitiveType.APPLY);
+
+        assertThat(typed.assignedConcepts()).containsExactly(TCP, CONGESTION);
+        assertThat(typed.selection().countOf(1)).isEqualTo(1);
+        assertThat(typed.selection().countOf(3)).isEqualTo(1);
     }
 
     @Test

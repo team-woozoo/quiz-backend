@@ -24,7 +24,7 @@ public class DeletePolicyTest {
             "users", "refresh_token",
             "material", "material_chunk",
             "material_concept", "concept_chunk", "user_concept", "concept_mapping",
-            "quiz", "weakness_target", "generation_job", "question", "question_option",
+            "quiz", "generation_job", "generation_job_target", "question", "question_option",
             "submission", "submission_answer", "wrong_answer");
 
     @Autowired
@@ -52,17 +52,16 @@ public class DeletePolicyTest {
         execute("INSERT INTO concept_mapping (material_concept_id, user_concept_id) VALUES (?, ?)",
                 materialConceptId, userConceptId);
 
-        // 일반 퀴즈와 약점 퀴즈를 둘 다 만들어 weakness_target 까지 지나가게 한다
+        // 일반 퀴즈와 약점 퀴즈를 둘 다 만들고, 약점 작업은 대상 개념까지 남긴다
         Long normalQuizId = insert("INSERT INTO quiz (user_id, material_id, kind, format, difficulty) VALUES (?, ?, 'NORMAL', 'OX', 'NORMAL') RETURNING id",
                 userId, materialId);
         Long weaknessQuizId = insert("INSERT INTO quiz (user_id, kind, format, difficulty) VALUES (?, 'WEAKNESS', 'OX', 'NORMAL') RETURNING id",
                 userId);
-        insert("INSERT INTO weakness_target (quiz_id, user_concept_id, cognitive_type) VALUES (?, ?, 'APPLY') RETURNING id",
-                weaknessQuizId, userConceptId);
         insert("INSERT INTO generation_job (user_id, material_id, kind, format, difficulty, status, quiz_id) VALUES (?, ?, 'NORMAL', 'OX', 'NORMAL', 'DONE', ?) RETURNING id",
                 userId, materialId, normalQuizId);
-        insert("INSERT INTO generation_job (user_id, kind, format, difficulty, status) VALUES (?, 'WEAKNESS', 'OX', 'NORMAL', 'PENDING') RETURNING id",
+        Long weaknessJobId = insert("INSERT INTO generation_job (user_id, kind, format, difficulty, status) VALUES (?, 'WEAKNESS', 'OX', 'NORMAL', 'PENDING') RETURNING id",
                 userId);
+        execute("INSERT INTO generation_job_target (job_id, user_concept_id) VALUES (?, ?)", weaknessJobId, userConceptId);
 
         Long normalQuestionId = insertOxQuestion(normalQuizId, materialConceptId, chunkId);
         insertOxQuestion(weaknessQuizId, materialConceptId, chunkId);

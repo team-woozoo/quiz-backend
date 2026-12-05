@@ -9,9 +9,9 @@ import java.time.Instant;
 
 public record QuizSummaryResponse(
         long quizId,
-        @Schema(nullable = true, description = "약점 퀴즈처럼 자료 없이 만든 퀴즈는 null")
+        @Schema(nullable = true, description = "고른 개념으로 만든 퀴즈처럼 자료 없이 만든 퀴즈는 null")
         Long materialId,
-        @Schema(nullable = true, description = "약점 퀴즈처럼 자료 없이 만든 퀴즈는 null")
+        @Schema(nullable = true, description = "고른 개념으로 만든 퀴즈처럼 자료 없이 만든 퀴즈는 null")
         String materialTitle,
         QuizFormat format,
         Difficulty difficulty,

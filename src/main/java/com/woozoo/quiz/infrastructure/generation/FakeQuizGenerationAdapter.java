@@ -38,7 +38,7 @@ public class FakeQuizGenerationAdapter implements QuizGenerationPort {
         }
 
         // 실제 생성기처럼 받은 개념의 번호로 가리키고, 근거 청크는 그 개념의 페이지에서 고른다.
-        // 약점 퀴즈는 겨냥한 개념 하나가 보낸 페이지를 모두 가져 모든 문제가 1번이 된다.
+        // 고른 개념으로 낼 때도 보낸 페이지는 모두 고른 개념 중 하나의 페이지다.
         // 한 청크가 여러 개념에 들어 있으면 앞 번호를 쓰고, 개념에 속하지 않은 청크(표지 등)로는 문제를 내지 않는다
         Map<Integer, Integer> conceptNoBySeq = new HashMap<>();
         for (AssignedConcept concept : request.assignedConcepts()) {

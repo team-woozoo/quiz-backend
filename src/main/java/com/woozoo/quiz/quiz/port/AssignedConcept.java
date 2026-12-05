@@ -8,5 +8,5 @@ import java.util.Set;
 
 public record AssignedConcept(int no, String name, String description,
                               List<Integer> chunkSeqs, List<ConceptTag> tags,
-                              int questionCount, Set<CognitiveType> allowedTypes) {
+                              int askedQuestionCount, Set<CognitiveType> allowedTypes) {
 }

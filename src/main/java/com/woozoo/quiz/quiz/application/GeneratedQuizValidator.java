@@ -39,7 +39,7 @@ public class GeneratedQuizValidator {
     }
 
     // 생성기는 개념을 만들지 않고 요청에 보낸 개념을 번호로 가리킨다. 그래서 개념을 다듬을 일 없이 문제 하나하나만 본다.
-    // 약점 퀴즈도 겨냥한 개념 하나를 1번으로 보내므로 같은 규칙으로 걸러진다
+    // 고른 개념으로 낼 때도 개념마다 번호와 chunkSeqs 를 보내므로 같은 규칙으로 걸러진다
     public GeneratedQuiz validate(QuizGenerationRequest request, GeneratedQuiz quiz) {
         // 원문은 청크마다 한 번만 정리해 둔다. 그래서 isQuoteInSource 에서는 인용문만 정리한다
         Map<Integer, String> normalizedContentBySeq = new HashMap<>();

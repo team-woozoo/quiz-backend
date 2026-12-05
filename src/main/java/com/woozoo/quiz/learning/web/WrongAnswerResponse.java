@@ -18,7 +18,7 @@ public record WrongAnswerResponse(
         String content,
         CognitiveType cognitiveType,
         String conceptName,
-        @Schema(description = "개념이 나온 자료. 자료 없이 만든 약점 퀴즈의 문제도 원래 자료가 나온다")
+        @Schema(description = "개념이 나온 자료. 고른 개념으로 자료 없이 만든 퀴즈의 문제도 원래 자료가 나온다")
         long materialId,
         String materialTitle,
         String explanation,

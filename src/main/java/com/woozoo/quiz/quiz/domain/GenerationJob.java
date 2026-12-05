@@ -9,6 +9,5 @@ public record GenerationJob(
         Difficulty difficulty,
         GenerationStatus status,
         Long quizId,
-        String errorCode,
-        Long userConceptId) {
+        String errorCode) {
 }
