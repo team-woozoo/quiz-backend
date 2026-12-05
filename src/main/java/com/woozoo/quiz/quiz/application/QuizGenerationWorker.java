@@ -14,7 +14,6 @@ import com.woozoo.quiz.quiz.domain.CognitiveType;
 import com.woozoo.quiz.quiz.domain.Difficulty;
 import com.woozoo.quiz.quiz.domain.GenerationJob;
 import com.woozoo.quiz.quiz.domain.QuizKind;
-import com.woozoo.quiz.quiz.domain.SourceScope;
 import com.woozoo.quiz.quiz.persistence.GenerationJobRepository;
 import com.woozoo.quiz.quiz.persistence.QuizRepository;
 import com.woozoo.quiz.quiz.port.ConceptFocus;
@@ -62,7 +61,6 @@ public class QuizGenerationWorker {
     private final int weaknessQuestionsPerPage;
     private final ApplicationEventPublisher eventPublisher;
     private final QuestionTypeJudger questionTypeJudger;
-    private final boolean extendedEnabled;
     // 태그와 상관없이 모든 개념이 허용하는 유형. 개념 여럿을 엮어야 나오는 유형을 태그로 막지 않는지 시험할 때 쓴다
     private final Set<CognitiveType> openTypes;
 
@@ -85,7 +83,6 @@ public class QuizGenerationWorker {
                                 @Value("${quiz.generation.weakness.asked-question-limit}") int askedQuestionLimit,
                                 @Value("${quiz.generation.weakness.questions-per-page}") int weaknessQuestionsPerPage,
                                 ApplicationEventPublisher eventPublisher, QuestionTypeJudger questionTypeJudger,
-                                @Value("${quiz.generation.extended.enabled}") boolean extendedEnabled,
                                 @Value("${quiz.generation.open-types:}") String openTypes) {
         this.generationJobRepository = generationJobRepository;
         this.materialRepository = materialRepository;
@@ -95,7 +92,7 @@ public class QuizGenerationWorker {
         this.parallelQuizGenerator = parallelQuizGenerator;
         this.generatedQuizValidator = generatedQuizValidator;
         this.quizWriter = quizWriter;
-        // 난이도는 유형을 거르지 않고 비율만 기울인다. 심화를 켠 HARD 에서 기억과 이해를 빼는 일은 개념의 허용 유형에서 한다
+        // 난이도는 유형을 거르지 않고 비율만 기울인다
         this.weightByDifficulty = Map.of(
                 Difficulty.EASY, CognitiveMix.parse(easyWeight),
                 Difficulty.NORMAL, CognitiveMix.parse(normalWeight),
@@ -110,7 +107,6 @@ public class QuizGenerationWorker {
         this.weaknessQuestionsPerPage = weaknessQuestionsPerPage;
         this.eventPublisher = eventPublisher;
         this.questionTypeJudger = questionTypeJudger;
-        this.extendedEnabled = extendedEnabled;
         this.openTypes = typesOf(openTypes);
     }
 
@@ -161,9 +157,6 @@ public class QuizGenerationWorker {
         Map<Integer, Long> conceptIdByNo = new HashMap<>();
         List<AssignedConcept> assignedConcepts = new ArrayList<>();
 
-        // HARD 이면서 심화를 켰을 때만 심화 문제로 낸다. 개념의 허용 유형과 프롬프트 선택이 같은 값을 보게 여기서 한 번 정한다
-        SourceScope scope = job.difficulty() == Difficulty.HARD && extendedEnabled ? SourceScope.EXTENDED : SourceScope.GROUNDED;
-
         int no = 1;
         for (MaterialConcept concept : concepts) {
             List<ConceptTag> conceptTags = concept.tags();
@@ -171,23 +164,13 @@ public class QuizGenerationWorker {
             // 열어 둔 유형은 모든 개념이 허용한다. 그러면 상한이 개념 수만큼 잡히고, 그 유형의 몫에 모든 개념이 가며,
             // 검증기도 어느 개념에 붙은 문제든 받는다. 태그는 개념 하나 안의 재료만 보아 개념을 엮는 문제를 막을 수 있어서다
             allowedTypes.addAll(openTypes);
-            // 한 번 호출로 내서 요청의 범위가 하나다. 심화 프롬프트는 기억과 이해를 내지 않아 그 유형을 뺀다.
-            // 유형별로 호출을 나눠 기억과 이해를 근거 문제로 따로 내게 되면 이 거르기는 지운다
-            if (scope == SourceScope.EXTENDED) {
-                allowedTypes.retainAll(EnumSet.of(CognitiveType.APPLY, CognitiveType.ANALYZE, CognitiveType.EVALUATE));
-            }
-            // 낼 수 있는 유형이 없는 개념은 보내지 않고 번호도 주지 않는다. 근거 문제는 기억이 늘 있어 심화에서만 생긴다
-            if (allowedTypes.isEmpty()) {
-                continue;
-            }
             assignedConcepts.add(new AssignedConcept(no, concept.name(), concept.description(),
                     concept.chunkSeqs(), conceptTags, concept.questionCount(), Collections.unmodifiableSet(allowedTypes)));
             conceptIdByNo.put(no, concept.id());
             no++;
         }
 
-        // 업로드는 개념이 하나 이상일 때만 자료를 저장해 근거 문제라면 비지 않는다. 심화에서 규칙, 요인, 대안이 있는 개념이
-        // 하나도 없으면 빈다. 문제를 붙일 곳이 없어 생성기를 부르지 않고 끝낸다
+        // 업로드는 개념이 하나 이상일 때만 자료를 저장한다. 그래도 개념이 없으면 문제를 붙일 곳이 없어 생성기를 부르지 않고 끝낸다
         if (assignedConcepts.isEmpty()) {
             throw new BusinessException(ErrorCode.NO_VALID_QUESTIONS);
         }
@@ -202,8 +185,7 @@ public class QuizGenerationWorker {
                 job.difficulty(),
                 total,
                 cognitiveTypeCounts,
-                assignedConcepts,
-                scope
+                assignedConcepts
         );
 
         GeneratedQuiz validated = generateAndValidate(request);

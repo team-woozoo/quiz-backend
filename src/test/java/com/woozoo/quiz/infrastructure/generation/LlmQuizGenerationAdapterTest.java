@@ -3,7 +3,6 @@ package com.woozoo.quiz.infrastructure.generation;
 import com.woozoo.quiz.quiz.domain.CognitiveType;
 import com.woozoo.quiz.quiz.domain.Difficulty;
 import com.woozoo.quiz.quiz.domain.QuizFormat;
-import com.woozoo.quiz.quiz.domain.SourceScope;
 import com.woozoo.quiz.quiz.port.AssignedConcept;
 import com.woozoo.quiz.quiz.port.GeneratedOption;
 import com.woozoo.quiz.quiz.port.GeneratedQuestion;
@@ -41,15 +40,11 @@ import static org.assertj.core.api.Assertions.tuple;
 // 게이트웨이를 부르지 않고, 응답을 정해 둔 ChatModel 로 어댑터가 보내는 것과 받은 것을 다루는 방식을 본다
 class LlmQuizGenerationAdapterTest {
 
-    private static final QuizGenerationRequest REQUEST = requestOf(SourceScope.GROUNDED);
-
-    private static QuizGenerationRequest requestOf(SourceScope scope) {
-        return QuizGenerationRequest.forNormal(
+    private static final QuizGenerationRequest REQUEST = QuizGenerationRequest.forNormal(
                 List.of(new SourceChunk(1, "TCP는 연결 지향 프로토콜이다.")),
                 QuizFormat.OX, Difficulty.NORMAL, 1, Map.of(),
                 List.of(new AssignedConcept(1, "TCP", "연결 지향 프로토콜이다.", List.of(1), List.of(), 0,
-                        EnumSet.of(CognitiveType.REMEMBER))), scope);
-    }
+                        EnumSet.of(CognitiveType.REMEMBER))));
 
     // 게이트웨이가 돌려주는 모양 그대로다. 필드 이름은 GeneratedQuiz 레코드에서 만든 스키마를 따른다
     private static final String QUIZ_JSON = """
@@ -108,7 +103,6 @@ class LlmQuizGenerationAdapterTest {
     private static LlmQuizGenerationAdapter adapterWith(ChatModel chatModel, String reasoningEffort) {
         return new LlmQuizGenerationAdapter(ChatClient.builder(chatModel),
                 new ClassPathResource("prompts/quiz-generation-system.md"),
-                new ClassPathResource("prompts/quiz-extended-generation-system.md"),
                 reasoningEffort, Duration.ofSeconds(300), MAX_TOKENS, WARMUP_TIMEOUT,
                 new ClassPathResource("prompts/types/remember.md"),
                 new ClassPathResource("prompts/types/understand.md"),
@@ -152,26 +146,12 @@ class LlmQuizGenerationAdapterTest {
     }
 
     @Test
-    void 근거_문제는_근거_문제_프롬프트로_보낸다() {
+    void 생성_프롬프트를_system_으로_보낸다() {
         StubChatModel chatModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
 
-        adapterWith(chatModel).generateQuiz(requestOf(SourceScope.GROUNDED));
+        adapterWith(chatModel).generateQuiz(REQUEST);
 
-        assertThat(chatModel.received.getSystemMessage().getText())
-                .contains("학습용 퀴즈를 만드는 출제자")
-                .doesNotContain("심화 문제를 만드는 출제자");
-    }
-
-    // 난이도가 아니라 요청의 문제 종류로 고른다. 어떤 종류로 낼지는 애플리케이션이 정한다
-    @Test
-    void 심화_문제는_심화_문제_프롬프트로_보낸다() {
-        StubChatModel chatModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
-
-        adapterWith(chatModel).generateQuiz(requestOf(SourceScope.EXTENDED));
-
-        assertThat(chatModel.received.getSystemMessage().getText())
-                .contains("심화 문제를 만드는 출제자")
-                .doesNotContain("학습용 퀴즈를 만드는 출제자");
+        assertThat(chatModel.received.getSystemMessage().getText()).contains("학습용 퀴즈를 만드는 출제자");
     }
 
     // 정하지 않으면 Spring AI 가 호출마다 60초를 붙여, 설정한 타임아웃이 먹지 않는다
@@ -196,15 +176,11 @@ class LlmQuizGenerationAdapterTest {
     }
 
     private static QuizGenerationRequest requestWithCounts(Map<CognitiveType, Integer> counts) {
-        return requestWithCounts(counts, SourceScope.GROUNDED);
-    }
-
-    private static QuizGenerationRequest requestWithCounts(Map<CognitiveType, Integer> counts, SourceScope scope) {
         return QuizGenerationRequest.forNormal(
                 List.of(new SourceChunk(1, "TCP는 연결 지향 프로토콜이다.")),
                 QuizFormat.OX, Difficulty.NORMAL, counts.values().stream().mapToInt(Integer::intValue).sum(), counts,
                 List.of(new AssignedConcept(1, "TCP", "연결 지향 프로토콜이다.", List.of(1), List.of(), 0,
-                        EnumSet.allOf(CognitiveType.class))), scope);
+                        EnumSet.allOf(CognitiveType.class))));
     }
 
     private static String instructionsSent(StubChatModel chatModel) {
@@ -235,17 +211,6 @@ class LlmQuizGenerationAdapterTest {
 
             assertThat(instructionsSent(chatModel)).contains("<type_rules>\n이 호출은 " + type.name() + " 문제를 낸다.");
         }
-    }
-
-    // 심화 프롬프트는 유형 기준을 스스로 갖고 있다. 근거 문제용 지시를 붙이면 두 기준이 섞인다
-    @Test
-    void 심화_문제의_몫에는_붙이지_않는다() {
-        StubChatModel chatModel = new StubChatModel(prompt -> respond(QUIZ_JSON));
-        QuizGenerationRequest request = requestWithCounts(Map.of(CognitiveType.ANALYZE, 2), SourceScope.EXTENDED);
-
-        adapterWith(chatModel).generateQuiz(request);
-
-        assertThat(instructionsSent(chatModel)).isEqualTo(QuizGenerationUserMessage.from(request).instructions());
     }
 
     // 낮은 유형으로 바로 내려가면 재료가 적은 자료에서 기억으로 몰린다. 기억 몫이 아니면 기억은 마지막에만 둔다

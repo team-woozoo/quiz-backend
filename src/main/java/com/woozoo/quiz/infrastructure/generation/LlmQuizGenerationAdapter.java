@@ -2,7 +2,6 @@ package com.woozoo.quiz.infrastructure.generation;
 
 import com.woozoo.quiz.infrastructure.ResponseKeyOrder;
 import com.woozoo.quiz.quiz.domain.CognitiveType;
-import com.woozoo.quiz.quiz.domain.SourceScope;
 import com.woozoo.quiz.quiz.port.GeneratedQuiz;
 import com.woozoo.quiz.quiz.port.QuizGenerationException;
 import com.woozoo.quiz.quiz.port.QuizGenerationPort;
@@ -45,8 +44,7 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
                     Map.of("location", "message", "index", 1)));
 
     private final ChatClient chatClient;
-    private final Resource groundedPrompt;
-    private final Resource extendedPrompt;
+    private final Resource systemPrompt;
     private final String reasoningEffort;
     private final int maxTokens;
     private final Duration warmupTimeout;
@@ -55,9 +53,7 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
 
     public LlmQuizGenerationAdapter(ChatClient.Builder clientBuilder,
                                     @Value("classpath:prompts/quiz-generation-system.md")
-                                    Resource groundedPrompt,
-                                    @Value("classpath:prompts/quiz-extended-generation-system.md")
-                                    Resource extendedPrompt,
+                                    Resource systemPrompt,
                                     @Value("${quiz.generation.reasoning-effort:}")
                                     String reasoningEffort,
                                     @Value("${spring.ai.openai.timeout}")
@@ -76,8 +72,7 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
                                     Resource analyzeRules,
                                     @Value("classpath:prompts/types/evaluate.md")
                                     Resource evaluateRules) {
-        this.groundedPrompt = groundedPrompt;
-        this.extendedPrompt = extendedPrompt;
+        this.systemPrompt = systemPrompt;
         this.reasoningEffort = reasoningEffort.isBlank() ? null : reasoningEffort.strip();
         // 호출 옵션에는 Spring AI 기본값 60초의 타임아웃이 따로 붙어 클라이언트 설정보다 앞선다. 그래서 여기서 직접 정한다.
         // 판정 모델은 추론 수준을 받지 않을 수 있어, 공통 설정이 아니라 생성 클라이언트에만 붙인다.
@@ -106,11 +101,9 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
         QuizGenerationUserMessage.Parts userMessage = QuizGenerationUserMessage.from(request);
         long startTime = System.nanoTime();
         ResponseEntity<ChatResponse, GeneratedQuiz> result;
-        // 프롬프트는 LLM 으로 만드는 방식에 딸린 것이라 어댑터가 가진다. 애플리케이션은 문제 종류만 넘긴다
-        Resource prompt = promptOf(request);
         try {
             result = chatClient.prompt()
-                    .system(prompt)
+                    .system(systemPrompt)
                     // 순서가 캐시 경계와 맞물린다. [0] system, [1] 자료, [2] 개념과 조건
                     .messages(new UserMessage(userMessage.material()), new UserMessage(instructionsOf(request, userMessage)))
                     .call()
@@ -119,7 +112,7 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
             // 타임아웃인지, 추론에 출력 상한을 다 써서 빈 응답이 온 것인지는 걸린 시간으로 가늠한다
             long failedAfterMs = Duration.ofNanos(System.nanoTime() - startTime).toMillis();
             throw new QuizGenerationException("LLM 호출이나 응답 해석에 실패했다 (%s, %dms, 추론 수준 %s)".formatted(
-                    request.scope(), failedAfterMs, effortLabel()), e);
+                    request.cognitiveTypeCounts().keySet(), failedAfterMs, effortLabel()), e);
         }
         long elapsedMs = Duration.ofNanos(System.nanoTime() - startTime).toMillis();
 
@@ -142,7 +135,7 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
         if (unreadable || hitLimit) {
             log.warn("LLM 응답을 쓸 수 없다({}, {}): {}ms, 끝난 이유 {}, 입력 토큰 {}, " +
                             "출력 토큰 {}/{}, 추론 토큰 {}, 추론 수준 {}, 캐시 토큰 {}",
-                    request.scope(), unreadable ? "내용 없음" : "출력 상한 도달", elapsedMs,
+                    request.cognitiveTypeCounts().keySet(), unreadable ? "내용 없음" : "출력 상한 도달", elapsedMs,
                     finishReasonOf(result.response()), usage.getPromptTokens(),
                     outputTokens, maxTokens, reasoningTokensOf(usage), effortLabel(), cacheTokens);
             throw new QuizGenerationException("LLM 응답을 쓸 수 없다");
@@ -152,13 +145,13 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
         // 유형별 지시가 근거가 없으면 내지 말라고 하므로 정상 결과로 돌려준다. 잘린 응답은 목록 자체가 없다
         if (quiz.questions().isEmpty()) {
             log.info("LLM 생성 결과 없음({}): 요청 {}개에 낼 문제가 없다고 답했다, {}ms, 입력 토큰 {}, 출력 토큰 {}, 캐시 토큰 {}",
-                    request.scope(), request.questionCount(), elapsedMs, usage.getPromptTokens(), outputTokens,
+                    request.cognitiveTypeCounts().keySet(), request.questionCount(), elapsedMs, usage.getPromptTokens(), outputTokens,
                     cacheTokens);
             return quiz;
         }
 
         log.info("LLM 생성 완료({}): {}ms, 입력 토큰 {}, 출력 토큰 {}, 추론 토큰 {}, 추론 수준 {}, 캐시 토큰 {}",
-                request.scope(), elapsedMs, usage.getPromptTokens(), outputTokens,
+                request.cognitiveTypeCounts().keySet(), elapsedMs, usage.getPromptTokens(), outputTokens,
                 reasoningTokensOf(usage), effortLabel(), cacheTokens);
 
         return quiz;
@@ -170,12 +163,11 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
     // 호출마다 준 옵션이 기본 옵션과 합쳐지는 방식에 기대지 않으려고 캐시 표시를 여기에도 넣는다
     @Override
     public void warmup(QuizGenerationRequest request) {
-        Resource prompt = promptOf(request);
         QuizGenerationUserMessage.Parts userMessage = QuizGenerationUserMessage.from(request);
         long startTime = System.nanoTime();
         try {
             ResponseEntity<ChatResponse, GeneratedQuiz> response = chatClient.prompt()
-                    .system(prompt)
+                    .system(systemPrompt)
                     .messages(new UserMessage(userMessage.material()), new UserMessage("준비만 한다. 답하지 않는다."))
                     .options(OpenAiChatOptions.builder()
                             .maxTokens(1)
@@ -188,11 +180,11 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
             long elapsedMs = Duration.ofNanos(System.nanoTime() - startTime).toMillis();
 
             Usage usage = response.response().getMetadata().getUsage();
-            log.info("생성 예열 완료({}): {}ms, 입력 토큰 {}, 출력 토큰 {}, 캐시 토큰 {}",
-                    request.scope(), elapsedMs, usage.getPromptTokens(), usage.getCompletionTokens(), cachedTokensOf(usage));
+            log.info("생성 예열 완료: {}ms, 입력 토큰 {}, 출력 토큰 {}, 캐시 토큰 {}",
+                    elapsedMs, usage.getPromptTokens(), usage.getCompletionTokens(), cachedTokensOf(usage));
         } catch (RuntimeException e) {
             long failedAfterMs = Duration.ofNanos(System.nanoTime() - startTime).toMillis();
-            log.warn("생성 예열 실패({}): {}ms", request.scope(), failedAfterMs, e);
+            log.warn("생성 예열 실패: {}ms", failedAfterMs, e);
         }
     }
 
@@ -228,13 +220,13 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
         return null;
     }
 
-    // 근거 문제에서 유형 하나만 내는 몫이면, 그 유형의 지시를 개념과 조건 뒤에 구획으로 감싸 붙인다.
-    // 근거 문제의 시스템 프롬프트는 유형마다의 기준을 이 지시로 넘겼다. 심화 프롬프트는 유형 기준을 스스로 갖고 있어 붙이지 않는다.
+    // 유형 하나만 내는 몫이면, 그 유형의 지시를 개념과 조건 뒤에 구획으로 감싸 붙인다.
+    // 시스템 프롬프트에는 이름표 기준만 두고, 유형마다 만드는 법은 이 지시로 넘겼다.
     // 몫마다 달라지는 내용이라 캐시 경계(자료) 뒤에 둔다. 조건 앞에 두었을 때는 답 바로 앞의 문제 수가 이겨
     // "모자라면 다른 유형으로 낸다"를 지키지 않아, 지시가 메시지의 맨 끝에 오게 한다
     private String instructionsOf(QuizGenerationRequest request, QuizGenerationUserMessage.Parts userMessage) {
         Map<CognitiveType, Integer> counts = request.cognitiveTypeCounts();
-        Optional<String> rules = request.scope() == SourceScope.GROUNDED && counts.size() == 1
+        Optional<String> rules = counts.size() == 1
                 ? Optional.ofNullable(typeRules.get(counts.keySet().iterator().next()))
                 : Optional.empty();
         return rules.map(text -> userMessage.instructions() + "\n<type_rules>\n" + text.strip() + "\n</type_rules>\n")
@@ -249,8 +241,4 @@ public class LlmQuizGenerationAdapter implements QuizGenerationPort {
         }
     }
 
-    // 생성과 예열이 같은 파일을 써야 앞부분이 같아져 캐시가 맞는다
-    private Resource promptOf(QuizGenerationRequest request) {
-        return request.scope() == SourceScope.EXTENDED ? extendedPrompt : groundedPrompt;
-    }
 }

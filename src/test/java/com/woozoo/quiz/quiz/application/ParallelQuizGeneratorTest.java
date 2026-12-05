@@ -3,7 +3,6 @@ package com.woozoo.quiz.quiz.application;
 import com.woozoo.quiz.quiz.domain.CognitiveType;
 import com.woozoo.quiz.quiz.domain.Difficulty;
 import com.woozoo.quiz.quiz.domain.QuizFormat;
-import com.woozoo.quiz.quiz.domain.SourceScope;
 import com.woozoo.quiz.quiz.port.AssignedConcept;
 import com.woozoo.quiz.quiz.port.GeneratedQuestion;
 import com.woozoo.quiz.quiz.port.GeneratedQuiz;
@@ -55,7 +54,7 @@ class ParallelQuizGeneratorTest {
         AssignedConcept concept = new AssignedConcept(1, "TCP", "연결 지향 전송이다.", List.of(1), List.of(), 0,
                 EnumSet.of(CognitiveType.REMEMBER, CognitiveType.UNDERSTAND, CognitiveType.APPLY));
         return QuizGenerationRequest.forNormal(List.of(new SourceChunk(1, "TCP는 연결 지향 프로토콜이다.")),
-                QuizFormat.MULTIPLE_CHOICE, Difficulty.NORMAL, 6, counts, List.of(concept), SourceScope.GROUNDED);
+                QuizFormat.MULTIPLE_CHOICE, Difficulty.NORMAL, 6, counts, List.of(concept));
     }
 
     // 받은 요청의 유형으로 요청한 수만큼 문제를 만든다
@@ -255,7 +254,7 @@ class ParallelQuizGeneratorTest {
         AssignedConcept concept = new AssignedConcept(1, "TCP", "연결 지향 전송이다.", List.of(1), List.of(), 0,
                 EnumSet.of(CognitiveType.REMEMBER));
         QuizGenerationRequest single = QuizGenerationRequest.forNormal(List.of(new SourceChunk(1, "TCP는 연결 지향 프로토콜이다.")),
-                QuizFormat.MULTIPLE_CHOICE, Difficulty.NORMAL, 2, counts, List.of(concept), SourceScope.GROUNDED);
+                QuizFormat.MULTIPLE_CHOICE, Difficulty.NORMAL, 2, counts, List.of(concept));
 
         generatorOf(port, 5, Duration.ofSeconds(5)).generate(single);
 

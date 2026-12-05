@@ -4,7 +4,6 @@ import com.woozoo.quiz.concept.domain.ConceptTag;
 import com.woozoo.quiz.quiz.domain.CognitiveType;
 import com.woozoo.quiz.quiz.domain.Difficulty;
 import com.woozoo.quiz.quiz.domain.QuizFormat;
-import com.woozoo.quiz.quiz.domain.SourceScope;
 import com.woozoo.quiz.quiz.port.ConceptFocus;
 import com.woozoo.quiz.quiz.port.AssignedConcept;
 import com.woozoo.quiz.quiz.port.QuizGenerationRequest;
@@ -34,7 +33,7 @@ class QuizGenerationUserMessageTest {
     @Test
     void 유형별_개수가_없으면_cognitiveTypes_줄을_쓰지_않는다() {
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(
-                List.of(new SourceChunk(1, "IP는 패킷을 전달한다.")), QuizFormat.OX, Difficulty.EASY, 5, Map.of(), List.of(), SourceScope.GROUNDED);
+                List.of(new SourceChunk(1, "IP는 패킷을 전달한다.")), QuizFormat.OX, Difficulty.EASY, 5, Map.of(), List.of());
 
         assertThat(QuizGenerationUserMessage.from(request).instructions()).doesNotContain("cognitiveTypes");
     }
@@ -50,8 +49,7 @@ class QuizGenerationUserMessageTest {
                                 List.of(1), List.of(ConceptTag.RULE, ConceptTag.CONTRAST), 2,
                                 EnumSet.of(CognitiveType.REMEMBER, CognitiveType.UNDERSTAND, CognitiveType.APPLY)),
                         new AssignedConcept(2, "UDP", "비연결형 전송이다.", List.of(2), List.of(), 0,
-                                EnumSet.of(CognitiveType.REMEMBER))),
-                SourceScope.GROUNDED);
+                                EnumSet.of(CognitiveType.REMEMBER))));
 
         QuizGenerationUserMessage.Parts parts = QuizGenerationUserMessage.from(request);
 
@@ -99,8 +97,7 @@ class QuizGenerationUserMessageTest {
                 List.of(new AssignedConcept(1, "TCP", "연결 지향", List.of(1), List.of(ConceptTag.RULE), 0,
                                 EnumSet.of(CognitiveType.REMEMBER, CognitiveType.APPLY)),
                         new AssignedConcept(2, "UDP", "비연결형", List.of(2), List.of(), 0,
-                                EnumSet.of(CognitiveType.REMEMBER))),
-                SourceScope.GROUNDED);
+                                EnumSet.of(CognitiveType.REMEMBER))));
 
         QuizGenerationUserMessage.Parts remember = QuizGenerationUserMessage.from(request.forType(CognitiveType.REMEMBER));
         QuizGenerationUserMessage.Parts apply = QuizGenerationUserMessage.from(request.forType(CognitiveType.APPLY));
@@ -116,8 +113,7 @@ class QuizGenerationUserMessageTest {
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(
                 List.of(new SourceChunk(1, "IP는 패킷을 전달한다.")), QuizFormat.OX, Difficulty.EASY, 5, Map.of(),
                 List.of(new AssignedConcept(1, "IP", "패킷 전달", List.of(1, 4, 7), List.of(ConceptTag.RULE), 0,
-                        EnumSet.of(CognitiveType.REMEMBER, CognitiveType.APPLY))),
-                SourceScope.GROUNDED);
+                        EnumSet.of(CognitiveType.REMEMBER, CognitiveType.APPLY))));
 
         assertThat(QuizGenerationUserMessage.from(request).instructions())
                 .contains("<concept no=\"1\" chunkSeqs=\"1,4,7\" tags=\"RULE\" allowedTypes=\"REMEMBER,APPLY\" questionCount=\"0\">");
@@ -165,7 +161,7 @@ class QuizGenerationUserMessageTest {
     void 원문의_기호와_공백을_바꾸지_않는다() {
         String code = "if (a < b && c > 0) {\n    return \"ok\";\n}";
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(
-                List.of(new SourceChunk(3, code)), QuizFormat.OX, Difficulty.NORMAL, 1, Map.of(), List.of(), SourceScope.GROUNDED);
+                List.of(new SourceChunk(3, code)), QuizFormat.OX, Difficulty.NORMAL, 1, Map.of(), List.of());
 
         assertThat(QuizGenerationUserMessage.from(request).material())
                 .contains("<chunk seq=\"3\">\n" + code + "\n</chunk>");
