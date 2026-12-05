@@ -122,14 +122,18 @@ jobs:
           set -euo pipefail
           trap 'docker logout ghcr.io >/dev/null' EXIT
           cd ~/quiz-backend
+          # 배포마다 sha 태그 이미지가 남아 디스크를 채운다. 태그가 있어 -f 로는 지워지지 않아 -a 로 지운다.
+          # 돌고 있는 컨테이너의 이미지는 남고, 되돌릴 이미지는 GHCR 에 있다. 받기 전에 먼저 지워 자리를 만든다
+          docker image prune -af
+          # .env 는 받은 뒤에 바꾼다. 먼저 바꾸면 받다가 실패했을 때 없는 이미지를 가리켜, 재시작하면 앱이 뜨지 않는다
+          APP_IMAGE="$IMAGE" docker compose pull app
           touch .env
           if grep -q '^APP_IMAGE=' .env; then
             sed -i "s|^APP_IMAGE=.*|APP_IMAGE=${IMAGE}|" .env
           else
             echo "APP_IMAGE=${IMAGE}" >> .env
           fi
-          docker compose pull app
           docker compose up -d
           docker compose ps
-          docker image prune -f
+          docker image prune -af
           REMOTE
