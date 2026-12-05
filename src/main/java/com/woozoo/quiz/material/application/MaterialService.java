@@ -1,13 +1,17 @@
 package com.woozoo.quiz.material.application;
 
+import com.woozoo.quiz.concept.persistence.UserConceptRepository;
 import com.woozoo.quiz.global.error.BusinessException;
 import com.woozoo.quiz.global.error.ErrorCode;
 import com.woozoo.quiz.material.domain.MaterialChunk;
 import com.woozoo.quiz.material.domain.NewMaterial;
 import com.woozoo.quiz.material.domain.PageText;
 import com.woozoo.quiz.material.persistence.MaterialRepository;
+import com.woozoo.quiz.material.port.EmptyReviewSubmissionCleaner;
+import com.woozoo.quiz.material.port.EmptyWeaknessQuizCleaner;
 import com.woozoo.quiz.material.port.ExtractedConcept;
 import com.woozoo.quiz.material.port.ExtractedDocument;
+import com.woozoo.quiz.material.port.GenerationInProgressChecker;
 import com.woozoo.quiz.material.port.MaterialAnalysis;
 import com.woozoo.quiz.material.port.MaterialAnalysisException;
 import com.woozoo.quiz.material.port.MaterialAnalysisPort;
@@ -17,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -41,19 +46,31 @@ public class MaterialService {
     private final ExtractedConceptValidator extractedConceptValidator;
     private final MaterialWriter materialWriter;
     private final int maxPages;
+    private final GenerationInProgressChecker generationInProgressChecker;
+    private final EmptyWeaknessQuizCleaner emptyWeaknessQuizCleaner;
+    private final EmptyReviewSubmissionCleaner emptyReviewSubmissionCleaner;
+    private final UserConceptRepository userConceptRepository;
 
     public MaterialService(MaterialRepository materialRepository,
                            TextExtractionPort textExtractionPort,
                            MaterialAnalysisPort materialAnalysisPort,
                            ExtractedConceptValidator extractedConceptValidator,
                            MaterialWriter materialWriter,
-                           @Value("${material.upload.max-pages}") int maxPages) {
+                           @Value("${material.upload.max-pages}") int maxPages,
+                           GenerationInProgressChecker generationInProgressChecker,
+                           EmptyWeaknessQuizCleaner emptyWeaknessQuizCleaner,
+                           EmptyReviewSubmissionCleaner emptyReviewSubmissionCleaner,
+                           UserConceptRepository userConceptRepository) {
         this.materialRepository = materialRepository;
         this.textExtractionPort = textExtractionPort;
         this.materialAnalysisPort = materialAnalysisPort;
         this.extractedConceptValidator = extractedConceptValidator;
         this.materialWriter = materialWriter;
         this.maxPages = maxPages;
+        this.generationInProgressChecker = generationInProgressChecker;
+        this.emptyWeaknessQuizCleaner = emptyWeaknessQuizCleaner;
+        this.emptyReviewSubmissionCleaner = emptyReviewSubmissionCleaner;
+        this.userConceptRepository = userConceptRepository;
     }
 
     public long upload(UploadMaterialCommand command) {
@@ -96,6 +113,25 @@ public class MaterialService {
         }
 
         return save(newMaterial, chunks, concepts);
+    }
+
+    // 자료와 거기서 나온 것은 외래 키의 cascade 로 지운다. 약점 퀴즈와 복습 제출은 자료를 가리키지 않고,
+    // 사용자 개념은 매핑만 가리키므로 cascade 뒤에 빈 행으로 남는다. 그 빈 행을 같은 트랜잭션에서 지운다.
+    // 남의 자료인지는 따로 조회하지 않고, 지운 행이 없으면 없는 자료와 똑같이 404 로 답해 있는지조차 드러내지 않는다
+    @Transactional
+    public void delete(Long userId, long materialId) {
+        if (generationInProgressChecker.existsInProgress(userId, materialId)) {
+            throw new BusinessException(ErrorCode.GENERATION_IN_PROGRESS);
+        }
+
+        int deletedId = materialRepository.delete(userId, materialId);
+
+        if (deletedId == 0) {
+            throw new BusinessException(ErrorCode.MATERIAL_NOT_FOUND);
+        }
+        emptyWeaknessQuizCleaner.deleteEmptyWeaknessQuizzes(userId);
+        emptyReviewSubmissionCleaner.deleteEmptyReviewSubmissions(userId);
+        userConceptRepository.deleteUnmapped(userId);
     }
 
     private ExtractedDocument extract(UploadMaterialCommand command) {

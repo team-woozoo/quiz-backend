@@ -127,4 +127,15 @@ public class MaterialRepository {
                 .query(Boolean.class)
                 .single();
     }
+
+    // 소유자를 조건에 함께 넣어 남의 자료는 지우지 않는다. 지운 행 수를 돌려준다(0 또는 1)
+    public int delete(Long userId, long materialId) {
+        return jdbcClient.sql("""
+                        DELETE FROM material
+                        WHERE id = :materialId AND owner_id = :userId
+                        """)
+                .param("materialId", materialId)
+                .param("userId", userId)
+                .update();
+    }
 }

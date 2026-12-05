@@ -3,6 +3,7 @@ package com.woozoo.quiz.learning.persistence;
 import com.woozoo.quiz.learning.domain.NewSubmission;
 import com.woozoo.quiz.learning.domain.QuestionResult;
 import com.woozoo.quiz.learning.domain.QuizSummary;
+import com.woozoo.quiz.material.port.EmptyReviewSubmissionCleaner;
 import com.woozoo.quiz.quiz.domain.Difficulty;
 import com.woozoo.quiz.quiz.domain.QuizFormat;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -14,7 +15,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 @Repository
-public class SubmissionRepository {
+public class SubmissionRepository implements EmptyReviewSubmissionCleaner {
 
     private final JdbcClient jdbcClient;
 
@@ -108,5 +109,18 @@ public class SubmissionRepository {
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                 rs.getInt("submission_count"),
                 lastSubmission);
+    }
+
+    // 오답노트 복습 제출은 퀴즈가 없어 퀴즈를 따라 지워지지 않는다. 자료를 지워 답이 모두 사라진 복습 제출을 지운다
+    @Override
+    public int deleteEmptyReviewSubmissions(long userId) {
+        return jdbcClient.sql("""
+                        DELETE FROM submission s
+                        WHERE s.user_id = :userId
+                          AND s.kind = 'REVIEW'
+                          AND NOT EXISTS (SELECT 1 FROM submission_answer WHERE submission_id = s.id)
+                        """)
+                .param("userId", userId)
+                .update();
     }
 }

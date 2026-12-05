@@ -2,15 +2,19 @@ package com.woozoo.quiz.material.application;
 
 import com.woozoo.quiz.TestcontainersConfiguration;
 import com.woozoo.quiz.concept.domain.ConceptTag;
+import com.woozoo.quiz.concept.persistence.UserConceptRepository;
 import com.woozoo.quiz.global.error.BusinessException;
 import com.woozoo.quiz.global.error.ErrorCode;
 import com.woozoo.quiz.material.domain.FileType;
 import com.woozoo.quiz.material.domain.MaterialChunk;
 import com.woozoo.quiz.material.domain.NewMaterial;
 import com.woozoo.quiz.material.persistence.MaterialRepository;
+import com.woozoo.quiz.material.port.EmptyReviewSubmissionCleaner;
+import com.woozoo.quiz.material.port.EmptyWeaknessQuizCleaner;
 import com.woozoo.quiz.material.port.ExtractedConcept;
 import com.woozoo.quiz.material.port.ExtractedDocument;
 import com.woozoo.quiz.material.port.ExtractedPage;
+import com.woozoo.quiz.material.port.GenerationInProgressChecker;
 import com.woozoo.quiz.material.port.MaterialAnalysis;
 import com.woozoo.quiz.material.port.MaterialAnalysisException;
 import com.woozoo.quiz.material.port.MaterialAnalysisPort;
@@ -47,6 +51,14 @@ class MaterialServiceTest {
     MaterialWriter materialWriter;
     @Autowired
     JdbcClient jdbcClient;
+    @Autowired
+    GenerationInProgressChecker generationInProgressChecker;
+    @Autowired
+    EmptyWeaknessQuizCleaner emptyWeaknessQuizCleaner;
+    @Autowired
+    EmptyReviewSubmissionCleaner emptyReviewSubmissionCleaner;
+    @Autowired
+    UserConceptRepository userConceptRepository;
 
     private long ownerId;
 
@@ -84,8 +96,13 @@ class MaterialServiceTest {
 
     // 추출과 분석은 가짜 포트로 바꿔 PDF 와 AI 없이 결과를 정하고, 검증과 저장은 진짜로 한다
     private MaterialService service(TextExtractionPort extraction, MaterialAnalysisPort analysis) {
+        return service(extraction, analysis, materialWriter);
+    }
+
+    private MaterialService service(TextExtractionPort extraction, MaterialAnalysisPort analysis, MaterialWriter writer) {
         return new MaterialService(materialRepository, extraction, analysis, extractedConceptValidator,
-                materialWriter, MAX_PAGES);
+                writer, MAX_PAGES, generationInProgressChecker, emptyWeaknessQuizCleaner,
+                emptyReviewSubmissionCleaner, userConceptRepository);
     }
 
     private MaterialService serviceExtracting(List<ExtractedPage> pages) {
@@ -259,9 +276,8 @@ class MaterialServiceTest {
     void 저장하다_파일_해시_인덱스에_걸리면_이미_올린_자료로_바꾼다() {
         DuplicateKeyException duplicate = new DuplicateKeyException(
                 "duplicate key value violates unique constraint \"uq_material_owner_id_content_hash\"");
-        MaterialService service = new MaterialService(materialRepository,
-                (content, fileType) -> new ExtractedDocument(TOTAL_PAGES, TWO_PAGES), ANALYZING,
-                extractedConceptValidator, writerThrowing(duplicate), MAX_PAGES);
+        MaterialService service = service((content, fileType) -> new ExtractedDocument(TOTAL_PAGES, TWO_PAGES), ANALYZING,
+                writerThrowing(duplicate));
 
         Throwable thrown = catchThrowable(() -> service.upload(command()));
 
@@ -274,9 +290,8 @@ class MaterialServiceTest {
     void 저장하다_다른_유일_제약에_걸리면_그대로_던진다() {
         DuplicateKeyException duplicate = new DuplicateKeyException(
                 "duplicate key value violates unique constraint \"material_concept_material_id_name_key\"");
-        MaterialService service = new MaterialService(materialRepository,
-                (content, fileType) -> new ExtractedDocument(TOTAL_PAGES, TWO_PAGES), ANALYZING,
-                extractedConceptValidator, writerThrowing(duplicate), MAX_PAGES);
+        MaterialService service = service((content, fileType) -> new ExtractedDocument(TOTAL_PAGES, TWO_PAGES), ANALYZING,
+                writerThrowing(duplicate));
 
         assertThat(catchThrowable(() -> service.upload(command()))).isSameAs(duplicate);
     }

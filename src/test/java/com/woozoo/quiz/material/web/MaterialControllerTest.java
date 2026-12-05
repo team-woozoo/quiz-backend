@@ -18,8 +18,11 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.jayway.jsonpath.JsonPath;
+
 import java.nio.charset.StandardCharsets;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -116,5 +119,39 @@ class MaterialControllerTest {
         mockMvc.perform(multipart("/materials").file(pdf("05.pdf")))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+    }
+
+    private long uploadedMaterialId() throws Exception {
+        String body = upload(ownerToken, multipart("/materials").file(pdf("05.pdf")))
+                .andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(body, "$.materialId")).longValue();
+    }
+
+    private ResultActions deleteMaterial(String token, long materialId) throws Exception {
+        return mockMvc.perform(delete("/materials/{materialId}", materialId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token));
+    }
+
+    @Test
+    void 자료를_지우면_204_이고_내_목록에서_사라진다() throws Exception {
+        long materialId = uploadedMaterialId();
+
+        deleteMaterial(ownerToken, materialId)
+                .andExpect(status().isNoContent());
+
+        getMyMaterials(ownerToken)
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void 남의_자료를_지우면_404_MATERIAL_NOT_FOUND_이고_자료는_남는다() throws Exception {
+        long materialId = uploadedMaterialId();
+
+        deleteMaterial(otherToken, materialId)
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("MATERIAL_NOT_FOUND"));
+
+        getMyMaterials(ownerToken)
+                .andExpect(jsonPath("$.length()").value(1));
     }
 }
