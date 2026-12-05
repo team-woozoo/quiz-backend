@@ -5,6 +5,7 @@ import com.woozoo.quiz.quiz.domain.CognitiveType;
 import com.woozoo.quiz.quiz.domain.Difficulty;
 import com.woozoo.quiz.quiz.domain.QuizFormat;
 import com.woozoo.quiz.quiz.port.ConceptFocus;
+import com.woozoo.quiz.quiz.port.ConceptSelection;
 import com.woozoo.quiz.quiz.port.AssignedConcept;
 import com.woozoo.quiz.quiz.port.QuizGenerationRequest;
 import com.woozoo.quiz.quiz.port.SourceChunk;
@@ -66,11 +67,11 @@ class QuizGenerationUserMessageTest {
                 """);
         assertThat(parts.instructions()).isEqualTo("""
                 <concepts>
-                <concept no="1" chunkSeqs="1" tags="RULE,CONTRAST" allowedTypes="REMEMBER,UNDERSTAND,APPLY" questionCount="2">
+                <concept no="1" chunkSeqs="1" tags="RULE,CONTRAST" allowedTypes="REMEMBER,UNDERSTAND,APPLY" askedCount="2">
                 name: TCP 3-way handshake
                 description: 연결을 맺는 과정이다.
                 </concept>
-                <concept no="2" chunkSeqs="2" tags="없음" allowedTypes="REMEMBER" questionCount="0">
+                <concept no="2" chunkSeqs="2" tags="없음" allowedTypes="REMEMBER" askedCount="0">
                 name: UDP
                 description: 비연결형 전송이다.
                 </concept>
@@ -116,7 +117,7 @@ class QuizGenerationUserMessageTest {
                         EnumSet.of(CognitiveType.REMEMBER, CognitiveType.APPLY))));
 
         assertThat(QuizGenerationUserMessage.from(request).instructions())
-                .contains("<concept no=\"1\" chunkSeqs=\"1,4,7\" tags=\"RULE\" allowedTypes=\"REMEMBER,APPLY\" questionCount=\"0\">");
+                .contains("<concept no=\"1\" chunkSeqs=\"1,4,7\" tags=\"RULE\" allowedTypes=\"REMEMBER,APPLY\" askedCount=\"0\">");
     }
 
     // 약점 퀴즈는 개념 목록 대신 겨냥한 개념과 이미 낸 문제를 보낸다. 태그와 허용 유형은 겨냥한 개념의 것이다
@@ -154,6 +155,65 @@ class QuizGenerationUserMessageTest {
                 없음
                 </asked_questions>
                 """);
+    }
+
+    // <concepts> 의 askedCount 는 이미 낸 문제 수다. 고른 개념은 낼 문제 수를 count 로 따로 보낸다
+    @Test
+    void 고른_개념은_낼_문제_수와_이미_낸_문제를_함께_보낸다() {
+        AssignedConcept tcp = new AssignedConcept(1, "TCP", "연결 지향 전송이다.", List.of(1, 2),
+                List.of(ConceptTag.RULE), 0, EnumSet.of(CognitiveType.REMEMBER, CognitiveType.APPLY));
+        AssignedConcept udp = new AssignedConcept(2, "UDP", "비연결형 전송이다.", List.of(3),
+                List.of(), 0, EnumSet.of(CognitiveType.REMEMBER));
+        QuizGenerationRequest request = QuizGenerationRequest.forConcepts(
+                List.of(new SourceChunk(1, "TCP는 연결 지향이다."), new SourceChunk(2, "3-way handshake"),
+                        new SourceChunk(3, "UDP는 비연결형이다.")),
+                QuizFormat.OX, Difficulty.NORMAL, List.of(tcp, udp),
+                new ConceptSelection(Map.of(
+                        1, Map.of(CognitiveType.REMEMBER, 1, CognitiveType.APPLY, 1),
+                        2, Map.of(CognitiveType.REMEMBER, 2)), List.of("TCP는 연결형인가?")));
+
+        String instructions = QuizGenerationUserMessage.from(request).instructions();
+
+        assertThat(instructions).doesNotContain("<concepts>").doesNotContain("<focus_concept").contains("""
+                <selected_concepts>
+                <concept no="1" chunkSeqs="1,2" tags="RULE" allowedTypes="REMEMBER,APPLY" count="2">
+                name: TCP
+                description: 연결 지향 전송이다.
+                </concept>
+                <concept no="2" chunkSeqs="3" tags="없음" allowedTypes="REMEMBER" count="2">
+                name: UDP
+                description: 비연결형 전송이다.
+                </concept>
+                </selected_concepts>
+
+                <asked_questions>
+                - TCP는 연결형인가?
+                </asked_questions>
+
+                <conditions>
+                """).contains("questionCount: 4\n");
+    }
+
+    // 유형 하나로 나눈 몫에는 그 유형을 배분받은 개념만, 그 유형의 수로 나간다
+    @Test
+    void 고른_개념을_유형으로_나누면_그_유형의_수만_보낸다() {
+        AssignedConcept tcp = new AssignedConcept(1, "TCP", "연결 지향 전송이다.", List.of(1),
+                List.of(ConceptTag.RULE), 0, EnumSet.of(CognitiveType.REMEMBER, CognitiveType.APPLY));
+        AssignedConcept udp = new AssignedConcept(2, "UDP", "비연결형 전송이다.", List.of(2),
+                List.of(), 0, EnumSet.of(CognitiveType.REMEMBER));
+        QuizGenerationRequest request = QuizGenerationRequest.forConcepts(
+                List.of(new SourceChunk(1, "TCP는 연결 지향이다."), new SourceChunk(2, "UDP는 비연결형이다.")),
+                QuizFormat.OX, Difficulty.NORMAL, List.of(tcp, udp),
+                new ConceptSelection(Map.of(
+                        1, Map.of(CognitiveType.REMEMBER, 1, CognitiveType.APPLY, 1),
+                        2, Map.of(CognitiveType.REMEMBER, 2)), List.of()));
+
+        String instructions = QuizGenerationUserMessage.from(request.forType(CognitiveType.APPLY)).instructions();
+
+        assertThat(instructions)
+                .contains("<concept no=\"1\" chunkSeqs=\"1\" tags=\"RULE\" allowedTypes=\"REMEMBER,APPLY\" count=\"1\">")
+                .doesNotContain("no=\"2\"")
+                .contains("cognitiveTypes: APPLY 1\n");
     }
 
     // 인용을 원문과 글자 그대로 대조하므로, 코드가 든 슬라이드의 기호와 공백도 바꾸지 않고 넣어야 한다
