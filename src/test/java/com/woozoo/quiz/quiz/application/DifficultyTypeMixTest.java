@@ -7,7 +7,6 @@ import com.woozoo.quiz.auth.domain.NewUser;
 import com.woozoo.quiz.auth.persistence.UserRepository;
 import com.woozoo.quiz.concept.domain.ConceptTag;
 import com.woozoo.quiz.concept.persistence.MaterialConceptRepository;
-import com.woozoo.quiz.global.error.ErrorCode;
 import com.woozoo.quiz.material.domain.FileType;
 import com.woozoo.quiz.material.domain.MaterialChunk;
 import com.woozoo.quiz.material.domain.NewMaterial;
@@ -16,7 +15,6 @@ import com.woozoo.quiz.material.persistence.MaterialRepository;
 import com.woozoo.quiz.quiz.domain.CognitiveType;
 import com.woozoo.quiz.quiz.domain.Difficulty;
 import com.woozoo.quiz.quiz.domain.QuizFormat;
-import com.woozoo.quiz.quiz.domain.SourceScope;
 import com.woozoo.quiz.quiz.port.QuizGenerationException;
 import com.woozoo.quiz.quiz.port.QuizGenerationRequest;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,10 +34,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
-// 난이도 가중치와 개념의 태그로 정한 유형별 문제 수가 생성 요청에 담기는지 본다. 심화를 켠 상태다.
+// 난이도 가중치와 개념의 태그로 정한 유형별 문제 수가 생성 요청에 담기는지 본다.
 // 생성 결과는 보지 않아 생성기는 실패하게 둔다
 @Import({TestcontainersConfiguration.class, SyncTaskExecutorConfiguration.class})
 @SpringBootTest(properties = {
@@ -48,7 +45,7 @@ import static org.mockito.Mockito.verify;
         "quiz.generation.cognitive-weight.hard=REMEMBER:1,UNDERSTAND:1,APPLY:3,ANALYZE:3,EVALUATE:2",
         "quiz.generation.question-count=10",
         "quiz.generation.per-concept-cap=1",
-        "quiz.generation.extended.enabled=true"
+        "quiz.generation.ox-skipped-types=ANALYZE,EVALUATE"
 })
 @Transactional
 class DifficultyTypeMixTest {
@@ -95,12 +92,20 @@ class DifficultyTypeMixTest {
     }
 
     private long request(long materialId, Difficulty difficulty) {
+        return request(materialId, difficulty, QuizFormat.MULTIPLE_CHOICE);
+    }
+
+    private long request(long materialId, Difficulty difficulty, QuizFormat format) {
         return quizGenerationService.requestGeneration(
-                new GenerateQuizCommand(userId, materialId, QuizFormat.MULTIPLE_CHOICE, difficulty));
+                new GenerateQuizCommand(userId, materialId, format, difficulty));
     }
 
     private QuizGenerationRequest sentRequest(long materialId, Difficulty difficulty) {
-        request(materialId, difficulty);
+        return sentRequest(materialId, difficulty, QuizFormat.MULTIPLE_CHOICE);
+    }
+
+    private QuizGenerationRequest sentRequest(long materialId, Difficulty difficulty, QuizFormat format) {
+        request(materialId, difficulty, format);
         ArgumentCaptor<QuizGenerationRequest> sent = ArgumentCaptor.forClass(QuizGenerationRequest.class);
         verify(parallelQuizGenerator).generate(sent.capture());
         return sent.getValue();
@@ -118,7 +123,6 @@ class DifficultyTypeMixTest {
         assertThat(sent.cognitiveTypeCounts()).containsExactly(
                 entry(CognitiveType.REMEMBER, 3), entry(CognitiveType.UNDERSTAND, 3), entry(CognitiveType.APPLY, 2),
                 entry(CognitiveType.ANALYZE, 1), entry(CognitiveType.EVALUATE, 1));
-        assertThat(sent.scope()).isEqualTo(SourceScope.GROUNDED);
     }
 
     @Test
@@ -128,19 +132,44 @@ class DifficultyTypeMixTest {
         assertThat(sent.cognitiveTypeCounts()).containsExactly(
                 entry(CognitiveType.REMEMBER, 2), entry(CognitiveType.UNDERSTAND, 2), entry(CognitiveType.APPLY, 2),
                 entry(CognitiveType.ANALYZE, 2), entry(CognitiveType.EVALUATE, 2));
-        assertThat(sent.scope()).isEqualTo(SourceScope.GROUNDED);
     }
 
-    // 심화 프롬프트는 기억과 이해를 내지 않아, 개념의 허용 유형에서 빼고 남은 세 유형에 HARD 가중치로 나눈다
+    // 난이도는 유형을 거르지 않고 비율만 기울인다. HARD 도 다섯 유형을 HARD 가중치로 나눈다
     @Test
-    void 심화_HARD_는_적용_분석_평가만_요청한다() {
+    void 재료가_넉넉하면_HARD_는_다섯_유형을_HARD_가중치로_나눈다() {
         QuizGenerationRequest sent = sentRequest(richMaterial(), Difficulty.HARD);
 
-        assertThat(sent.scope()).isEqualTo(SourceScope.EXTENDED);
         assertThat(sent.cognitiveTypeCounts()).containsExactly(
-                entry(CognitiveType.APPLY, 4), entry(CognitiveType.ANALYZE, 4), entry(CognitiveType.EVALUATE, 2));
+                entry(CognitiveType.REMEMBER, 1), entry(CognitiveType.UNDERSTAND, 1), entry(CognitiveType.APPLY, 3),
+                entry(CognitiveType.ANALYZE, 3), entry(CognitiveType.EVALUATE, 2));
+    }
+
+    // 기억은 늘 허용돼, HARD 에서도 태그가 없는 개념을 보낸다
+    @Test
+    void HARD_도_태그_없는_개념을_보낸다() {
+        QuizGenerationRequest sent = sentRequest(materialWith(repeat(3, List.of())), Difficulty.HARD);
+
+        assertThat(sent.assignedConcepts()).hasSize(3)
+                .allSatisfy(concept -> assertThat(concept.allowedTypes()).containsExactly(CognitiveType.REMEMBER));
+    }
+
+    // OX 는 분석과 평가를 내지 않고, 그 몫을 남은 유형이 나눠 받는다. 재료가 넉넉해도 같다
+    @Test
+    void OX_는_분석과_평가를_빼고_남은_유형에_문제_수를_나눈다() {
+        QuizGenerationRequest sent = sentRequest(richMaterial(), Difficulty.HARD, QuizFormat.OX);
+
+        assertThat(sent.cognitiveTypeCounts())
+                .containsOnlyKeys(CognitiveType.REMEMBER, CognitiveType.UNDERSTAND, CognitiveType.APPLY);
+        assertThat(sent.questionCount()).isEqualTo(10);
+    }
+
+    // 개념의 허용 유형은 그대로 둔다. 판정이 분석으로 본 OX 문제도 그 유형으로 저장된다
+    @Test
+    void OX_여도_개념의_허용_유형은_줄이지_않는다() {
+        QuizGenerationRequest sent = sentRequest(richMaterial(), Difficulty.NORMAL, QuizFormat.OX);
+
         assertThat(sent.assignedConcepts()).allSatisfy(concept -> assertThat(concept.allowedTypes())
-                .containsExactly(CognitiveType.APPLY, CognitiveType.ANALYZE, CognitiveType.EVALUATE));
+                .contains(CognitiveType.ANALYZE, CognitiveType.EVALUATE));
     }
 
     // 분석과 평가의 재료가 없는 자료는 그 몫을 재료가 있는 유형이 나눠 받는다
@@ -160,27 +189,5 @@ class DifficultyTypeMixTest {
 
         assertThat(sent.cognitiveTypeCounts()).containsExactly(entry(CognitiveType.REMEMBER, 3));
         assertThat(sent.questionCount()).isEqualTo(3);
-    }
-
-    // 심화에서 낼 유형이 없는 개념은 보내지 않고, 남은 개념끼리 번호를 1부터 매긴다
-    @Test
-    void 심화에서_낼_유형이_없는_개념은_보내지_않는다() {
-        QuizGenerationRequest sent = sentRequest(
-                materialWith(List.of(List.of(), List.of(ConceptTag.RULE), List.of(ConceptTag.CONTRAST))), Difficulty.HARD);
-
-        assertThat(sent.assignedConcepts()).singleElement().satisfies(concept -> {
-            assertThat(concept.no()).isEqualTo(1);
-            assertThat(concept.name()).isEqualTo("개념 2");
-            assertThat(concept.allowedTypes()).containsExactly(CognitiveType.APPLY);
-        });
-        assertThat(sent.cognitiveTypeCounts()).containsExactly(entry(CognitiveType.APPLY, 1));
-    }
-
-    @Test
-    void 심화로_낼_개념이_하나도_없으면_생성기를_부르지_않는다() {
-        long jobId = request(materialWith(repeat(3, List.of(ConceptTag.CONTRAST))), Difficulty.HARD);
-
-        assertThat(quizGenerationService.getJob(userId, jobId).errorCode()).isEqualTo(ErrorCode.NO_VALID_QUESTIONS.name());
-        verify(parallelQuizGenerator, never()).generate(any());
     }
 }

@@ -2,7 +2,6 @@ package com.woozoo.quiz.infrastructure.generation;
 
 import com.woozoo.quiz.quiz.domain.Difficulty;
 import com.woozoo.quiz.quiz.domain.QuizFormat;
-import com.woozoo.quiz.quiz.domain.SourceScope;
 import com.woozoo.quiz.quiz.port.AssignedConcept;
 import com.woozoo.quiz.quiz.port.ConceptFocus;
 import com.woozoo.quiz.quiz.port.GeneratedOption;
@@ -42,7 +41,7 @@ class FakeQuizGenerationAdapterTest {
 
     private static QuizGenerationRequest request(QuizFormat format, int questionCount, List<SourceChunk> chunks) {
         return QuizGenerationRequest.forNormal(chunks, format, Difficulty.NORMAL, questionCount, Map.of(),
-                conceptPerChunk(chunks), SourceScope.GROUNDED);
+                conceptPerChunk(chunks));
     }
 
     private static List<GeneratedQuestion> questionsOf(GeneratedQuiz quiz) {
@@ -114,7 +113,7 @@ class FakeQuizGenerationAdapterTest {
         List<AssignedConcept> concepts = List.of(new AssignedConcept(1, "UDP", "설명", List.of(2), List.of(), 0,
                 EnumSet.of(CognitiveType.REMEMBER)));
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(CHUNKS, QuizFormat.OX, Difficulty.NORMAL,
-                10, Map.of(), concepts, SourceScope.GROUNDED);
+                10, Map.of(), concepts);
 
         GeneratedQuiz quiz = adapter.generateQuiz(request);
 

@@ -3,7 +3,6 @@ package com.woozoo.quiz.quiz.application;
 import com.woozoo.quiz.quiz.domain.CognitiveType;
 import com.woozoo.quiz.quiz.domain.Difficulty;
 import com.woozoo.quiz.quiz.domain.QuizFormat;
-import com.woozoo.quiz.quiz.domain.SourceScope;
 import com.woozoo.quiz.quiz.port.AssignedConcept;
 import com.woozoo.quiz.quiz.port.ConceptFocus;
 import com.woozoo.quiz.quiz.port.GeneratedOption;
@@ -73,7 +72,7 @@ class GeneratedQuizValidatorTest {
     private GeneratedQuiz validate(List<SourceChunk> chunks, QuizFormat format, int questionCount,
                                    Map<CognitiveType, Integer> mix, ConceptCase... cases) {
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(chunks, format, Difficulty.NORMAL,
-                questionCount, mix, assignedOf(cases), SourceScope.GROUNDED);
+                questionCount, mix, assignedOf(cases));
         return validator.validate(request, quizOf(cases));
     }
 
@@ -213,7 +212,7 @@ class GeneratedQuizValidatorTest {
         GeneratedQuestion unknownConcept = new GeneratedQuestion(99, "모르는 개념", TCP_QUOTE,
                 CognitiveType.REMEMBER, "해설", oxOptions(), 1);
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(CHUNKS, QuizFormat.OX, Difficulty.NORMAL,
-                10, Map.of(), assignedOf(concept("TCP", List.of(1))), SourceScope.GROUNDED);
+                10, Map.of(), assignedOf(concept("TCP", List.of(1))));
 
         GeneratedQuiz result = validator.validate(request,
                 new GeneratedQuiz(List.of(withConceptNo(validOx("정상"), 1), unknownConcept)));
@@ -227,7 +226,7 @@ class GeneratedQuizValidatorTest {
         AssignedConcept rememberOnly = new AssignedConcept(1, "TCP", "설명", List.of(1), List.of(), 0,
                 EnumSet.of(CognitiveType.REMEMBER));
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(CHUNKS, QuizFormat.OX, Difficulty.NORMAL,
-                10, Map.of(), List.of(rememberOnly), SourceScope.GROUNDED);
+                10, Map.of(), List.of(rememberOnly));
 
         GeneratedQuiz result = validator.validate(request, new GeneratedQuiz(List.of(
                 withConceptNo(typedOx("기억", CognitiveType.REMEMBER), 1),
@@ -334,7 +333,7 @@ class GeneratedQuizValidatorTest {
     @Test
     void 문제_목록이_null_이면_빈_결과를_돌려준다() {
         QuizGenerationRequest request = QuizGenerationRequest.forNormal(CHUNKS, QuizFormat.OX, Difficulty.NORMAL,
-                10, Map.of(), assignedOf(concept("TCP", List.of(1))), SourceScope.GROUNDED);
+                10, Map.of(), assignedOf(concept("TCP", List.of(1))));
 
         GeneratedQuiz result = validator.validate(request, new GeneratedQuiz(null));
 

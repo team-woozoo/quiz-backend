@@ -4,7 +4,6 @@ import com.woozoo.quiz.concept.domain.ConceptTag;
 import com.woozoo.quiz.quiz.domain.CognitiveType;
 import com.woozoo.quiz.quiz.domain.Difficulty;
 import com.woozoo.quiz.quiz.domain.QuizFormat;
-import com.woozoo.quiz.quiz.domain.SourceScope;
 import org.junit.jupiter.api.Test;
 
 import java.util.EnumMap;
@@ -43,7 +42,7 @@ class QuizGenerationRequestTest {
 
     private static QuizGenerationRequest normal() {
         return QuizGenerationRequest.forNormal(CHUNKS, QuizFormat.MULTIPLE_CHOICE, Difficulty.NORMAL, 6,
-                counts(), List.of(TCP, UDP, CONGESTION), SourceScope.GROUNDED);
+                counts(), List.of(TCP, UDP, CONGESTION));
     }
 
     @Test
@@ -70,13 +69,12 @@ class QuizGenerationRequestTest {
     }
 
     @Test
-    void 자료_형식_난이도_범위는_그대로_넘기고_일반_퀴즈면_focus_는_비어_있다() {
+    void 자료_형식_난이도는_그대로_넘기고_일반_퀴즈면_focus_는_비어_있다() {
         QuizGenerationRequest typed = normal().forType(CognitiveType.UNDERSTAND);
 
         assertThat(typed.chunks()).isEqualTo(CHUNKS);
         assertThat(typed.format()).isEqualTo(QuizFormat.MULTIPLE_CHOICE);
         assertThat(typed.difficulty()).isEqualTo(Difficulty.NORMAL);
-        assertThat(typed.scope()).isEqualTo(SourceScope.GROUNDED);
         assertThat(typed.focus()).isNull();
     }
 

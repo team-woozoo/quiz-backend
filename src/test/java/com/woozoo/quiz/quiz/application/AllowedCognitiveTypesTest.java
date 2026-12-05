@@ -46,7 +46,7 @@ class AllowedCognitiveTypesTest {
                         CognitiveType.ANALYZE, CognitiveType.EVALUATE);
     }
 
-    // 워커가 심화일 때 결과를 좁히므로, 부를 때마다 다른 집합이어야 한 개념의 거르기가 다른 개념에 번지지 않는다
+    // 워커가 열어 둔 유형을 결과에 더하므로, 부를 때마다 다른 집합이어야 한 개념의 변경이 다른 개념에 번지지 않는다
     @Test
     void 부를_때마다_새_집합을_준다() {
         Set<CognitiveType> first = AllowedCognitiveTypes.of(List.of(ConceptTag.RULE));
