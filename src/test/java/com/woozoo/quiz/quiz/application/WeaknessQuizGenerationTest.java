@@ -22,6 +22,7 @@ import com.woozoo.quiz.quiz.domain.NewQuestion;
 import com.woozoo.quiz.quiz.domain.NewQuiz;
 import com.woozoo.quiz.quiz.domain.QuizFormat;
 import com.woozoo.quiz.quiz.domain.QuizKind;
+import com.woozoo.quiz.quiz.persistence.GenerationJobRepository;
 import com.woozoo.quiz.quiz.persistence.QuizRepository;
 import com.woozoo.quiz.quiz.port.GeneratedOption;
 import com.woozoo.quiz.quiz.port.GeneratedQuestion;
@@ -74,6 +75,8 @@ class WeaknessQuizGenerationTest {
     MaterialConceptRepository materialConceptRepository;
     @Autowired
     QuizRepository quizRepository;
+    @Autowired
+    GenerationJobRepository generationJobRepository;
     @Autowired
     JdbcClient jdbcClient;
     @Value("${quiz.generation.weakness.question-count}")
@@ -220,10 +223,7 @@ class WeaknessQuizGenerationTest {
 
         long userConceptId = jdbcClient.sql("SELECT user_concept_id FROM concept_mapping WHERE material_concept_id = :id")
                 .param("id", tcp).query(Long.class).single();
-        assertThat(job.userConceptId()).isEqualTo(userConceptId);
-        assertThat(jdbcClient.sql("SELECT user_concept_id FROM weakness_target WHERE quiz_id = :id")
-                .param("id", job.quizId()).query(Long.class).single())
-                .isEqualTo(userConceptId);
+        assertThat(generationJobRepository.findTargetUserConceptIds(job.id())).containsExactly(userConceptId);
 
         // 다른 개념의 문제는 버려지고, 남은 문제는 보낸 번호가 가리키는 실제 페이지와 원래 개념에 붙는다
         record SavedQuestion(String content, long materialConceptId, long sourceChunkId) {
@@ -245,7 +245,8 @@ class WeaknessQuizGenerationTest {
         GenerationJob first = requestWeakness(tcp);
         GenerationJob second = requestWeakness(tcp);
 
-        assertThat(second.userConceptId()).isEqualTo(first.userConceptId());
+        assertThat(generationJobRepository.findTargetUserConceptIds(second.id()))
+                .isEqualTo(generationJobRepository.findTargetUserConceptIds(first.id()));
         assertThat(jdbcClient.sql("SELECT count(*) FROM user_concept WHERE user_id = :userId")
                 .param("userId", userId).query(Long.class).single())
                 .isEqualTo(1L);

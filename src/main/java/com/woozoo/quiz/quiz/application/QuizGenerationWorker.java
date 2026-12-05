@@ -205,7 +205,8 @@ public class QuizGenerationWorker {
     // 대표 개념은 여러 자료의 개념을 묶을 수 있어, 자료마다 따로인 seq 대신 보내는 순서대로 번호를 새로 매긴다.
     // 문제는 근거 페이지를 가진 원래 자료 개념에 붙여, 약점 퀴즈의 결과도 그 개념의 정답률에 들어가게 한다
     private void runWeakness(GenerationJob job) {
-        UserConcept concept = userConceptRepository.findById(job.userConceptId()).orElseThrow();
+        long userConceptId = generationJobRepository.findTargetUserConceptIds(job.id()).getFirst();
+        UserConcept concept = userConceptRepository.findById(userConceptId).orElseThrow();
         List<ConceptPage> pages = userConceptRepository.findPages(concept.id());
         if (pages.isEmpty()) {
             throw new BusinessException(ErrorCode.NO_VALID_QUESTIONS);
@@ -233,7 +234,7 @@ public class QuizGenerationWorker {
 
         // 허용 유형은 배분과 요청에 함께 쓴다. 배분에 쓴 유형과 생성기, 검증기가 보는 유형이 어긋나지 않게 한 번만 구한다.
         // 약점 퀴즈는 늘 근거 문제라 기억이 있어 비지 않는다
-        List<ConceptTag> tags = userConceptRepository.findTags(job.userConceptId());
+        List<ConceptTag> tags = userConceptRepository.findTags(userConceptId);
         Set<CognitiveType> allowedTypes = AllowedCognitiveTypes.of(tags);
 
         // 태그가 적은 개념은 상한에 막혀 questionCount 보다 적게 나뉜다. 그 합을 문제 수로 넘긴다

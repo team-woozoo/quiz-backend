@@ -10,6 +10,7 @@ import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 
 // 상태를 바꾸는 메서드는 이전 상태를 WHERE 에 넣는다. 같은 작업에 두 번 와도 DB 가 하나만 통과시킨다
@@ -22,21 +23,49 @@ public class GenerationJobRepository implements GenerationInProgressChecker {
         this.jdbcClient = jdbcClient;
     }
 
+    private static final String INSERT_JOB = """
+            INSERT INTO generation_job (user_id, material_id, kind, format, difficulty, status)
+            VALUES (:userId, :materialId, :kind, :format, :difficulty, :status)
+            RETURNING id
+            """;
+
+    // 작업과 대상 개념을 한 문장으로 넣어, 트랜잭션 없이도 함께 들어가거나 함께 실패한다.
+    // 서비스가 트랜잭션을 두지 않는 까닭은 QuizGenerationService.startJob 에 있다.
+    // 목록 인자는 ?, ?, ? 로 펼쳐져 빈 목록이면 ARRAY[] 가 깨진다. 대상이 없는 작업은 작업만 넣는다
     public long create(NewGenerationJob newGenerationJob) {
-        return jdbcClient.sql("""
-                INSERT INTO generation_job (user_id, material_id, kind, format, difficulty, status, user_concept_id)
-                VALUES (:userId, :materialId, :kind, :format, :difficulty, :status, :userConceptId)
-                RETURNING id
-                """)
+        List<Long> userConceptIds = newGenerationJob.userConceptIds();
+        String sql = userConceptIds.isEmpty() ? INSERT_JOB : "WITH job AS (" + INSERT_JOB + """
+                ), targets AS (
+                    INSERT INTO generation_job_target (job_id, user_concept_id)
+                    SELECT job.id, target.user_concept_id
+                    FROM job, unnest(ARRAY[:userConceptIds]::bigint[]) AS target (user_concept_id)
+                )
+                SELECT id FROM job
+                """;
+        JdbcClient.StatementSpec statement = jdbcClient.sql(sql)
                 .param("userId", newGenerationJob.userId())
                 .param("materialId", newGenerationJob.materialId())
                 .param("kind", newGenerationJob.kind().name())
                 .param("format", newGenerationJob.format().name())
                 .param("difficulty", newGenerationJob.difficulty().name())
-                .param("status", GenerationStatus.PENDING.name())
-                .param("userConceptId", newGenerationJob.userConceptId())
+                .param("status", GenerationStatus.PENDING.name());
+        if (!userConceptIds.isEmpty()) {
+            statement = statement.param("userConceptIds", userConceptIds);
+        }
+        return statement.query(Long.class).single();
+    }
+
+    // 작업이 겨냥한 대표 개념들. 일반 작업은 비어 있다
+    public List<Long> findTargetUserConceptIds(long jobId) {
+        return jdbcClient.sql("""
+                SELECT user_concept_id
+                FROM generation_job_target
+                WHERE job_id = :jobId
+                ORDER BY user_concept_id
+                """)
+                .param("jobId", jobId)
                 .query(Long.class)
-                .single();
+                .list();
     }
 
     // false 면 이미 다른 곳에서 집었거나 끝난 작업이라 실행하지 않는다
@@ -92,7 +121,7 @@ public class GenerationJobRepository implements GenerationInProgressChecker {
 
     public Optional<GenerationJob> findById(long jobId) {
         return jdbcClient.sql("""
-                SELECT id, user_id, material_id, kind, format, difficulty, status, quiz_id, error_code, user_concept_id
+                SELECT id, user_id, material_id, kind, format, difficulty, status, quiz_id, error_code
                 FROM generation_job
                 WHERE id = :jobId
                 """)

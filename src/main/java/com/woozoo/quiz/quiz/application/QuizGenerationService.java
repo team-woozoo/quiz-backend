@@ -16,6 +16,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 
 @Service
@@ -58,7 +59,7 @@ public class QuizGenerationService {
     public long requestWeaknessGeneration(GenerateWeaknessQuizCommand command) {
         long userConceptId = conceptMappingService.mapToUserConcept(command.materialConceptId(), command.userId());
         return startJob(new NewGenerationJob(
-                command.userId(), null, QuizKind.WEAKNESS, command.format(), command.difficulty(), userConceptId));
+                command.userId(), null, QuizKind.WEAKNESS, command.format(), command.difficulty(), List.of(userConceptId)));
     }
 
     // 세고 넣는 사이에 트랜잭션을 두지 않는다.

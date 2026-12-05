@@ -50,7 +50,7 @@ public class QuizWriter {
         return quizId;
     }
 
-    // 약점 퀴즈는 자료 없이 저장하고 겨냥한 대표 개념을 남긴다. 검증기가 겨냥한 개념(번호 1)의 문제만 남긴다.
+    // 약점 퀴즈는 자료 없이 저장한다. 겨냥한 대표 개념은 작업 대상(generation_job_target)에 남아 있다. 검증기가 겨냥한 개념(번호 1)의 문제만 남긴다.
     // 대표 개념은 여러 자료의 개념을 묶을 수 있어 번호 하나가 자료 개념 하나로 정해지지 않는다.
     // 그래서 문제마다 근거 페이지로 원래 자료 개념을 찾아 붙인다
     @Transactional
@@ -58,7 +58,6 @@ public class QuizWriter {
                              Map<Long, Long> materialConceptIdByChunkId) {
         long quizId = quizRepository.save(
                 new NewQuiz(job.userId(), null, job.kind(), job.format(), job.difficulty()));
-        quizRepository.saveWeaknessTarget(quizId, job.userConceptId());
 
         int questionOrderNo = 1;
         for (GeneratedQuestion question : validated.questions()) {

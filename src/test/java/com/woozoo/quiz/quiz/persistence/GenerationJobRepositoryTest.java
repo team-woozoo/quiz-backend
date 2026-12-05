@@ -25,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -105,10 +106,10 @@ class GenerationJobRepositoryTest {
         assertThat(job.status()).isEqualTo(GenerationStatus.PENDING);
         assertThat(job.quizId()).isNull();
         assertThat(job.errorCode()).isNull();
-        assertThat(job.userConceptId()).isNull();
+        assertThat(generationJobRepository.findTargetUserConceptIds(jobId)).isEmpty();
     }
 
-    // 약점 작업은 자료 없이 겨냥한 대표 개념을 들고 있다
+    // 약점 작업은 자료 없이 만들고, 겨냥한 대표 개념은 대상 테이블에 함께 들어간다
     @Test
     void 약점_작업은_자료_없이_대표_개념과_함께_조회된다() {
         long userConceptId = jdbcClient.sql("""
@@ -117,12 +118,12 @@ class GenerationJobRepositoryTest {
                 .param("userId", userId).query(Long.class).single();
 
         long jobId = generationJobRepository.create(new NewGenerationJob(
-                userId, null, QuizKind.WEAKNESS, QuizFormat.OX, Difficulty.NORMAL, userConceptId));
+                userId, null, QuizKind.WEAKNESS, QuizFormat.OX, Difficulty.NORMAL, List.of(userConceptId)));
 
         GenerationJob job = find(jobId);
         assertThat(job.kind()).isEqualTo(QuizKind.WEAKNESS);
         assertThat(job.materialId()).isNull();
-        assertThat(job.userConceptId()).isEqualTo(userConceptId);
+        assertThat(generationJobRepository.findTargetUserConceptIds(jobId)).containsExactly(userConceptId);
     }
 
     @Test

@@ -37,7 +37,7 @@ class MaterialDeletionTest {
     @Test
     void 자료를_지우면_자료에서_나온_것과_함께_빈_약점_퀴즈와_복습_제출과_개념을_지운다() {
         MaterialFixture deleted = insertMaterial(userId, "3주차");
-        Long weaknessQuizId = insertWeaknessQuiz(userId, deleted.userConceptId());
+        Long weaknessQuizId = insertWeaknessQuiz(userId);
         Long questionId = insertQuestion(weaknessQuizId, deleted);
         Long reviewId = insertReviewSubmission(userId, questionId);
 
@@ -45,7 +45,6 @@ class MaterialDeletionTest {
 
         assertThat(countWhere("material", "id", deleted.materialId())).isZero();
         assertThat(countWhere("quiz", "id", weaknessQuizId)).isZero();
-        assertThat(countWhere("weakness_target", "quiz_id", weaknessQuizId)).isZero();
         assertThat(countWhere("submission", "id", reviewId)).isZero();
         assertThat(countWhere("user_concept", "id", deleted.userConceptId())).isZero();
     }
@@ -55,7 +54,7 @@ class MaterialDeletionTest {
     void 다른_자료의_문제와_답이_남은_약점_퀴즈와_복습_제출은_남긴다() {
         MaterialFixture deleted = insertMaterial(userId, "3주차");
         MaterialFixture kept = insertMaterial(userId, "4주차");
-        Long weaknessQuizId = insertWeaknessQuiz(userId, deleted.userConceptId());
+        Long weaknessQuizId = insertWeaknessQuiz(userId);
         Long questionFromDeleted = insertQuestion(weaknessQuizId, deleted, 1);
         Long questionFromKept = insertQuestion(weaknessQuizId, kept, 2);
         Long reviewId = insertReviewSubmission(userId, questionFromDeleted);
@@ -77,7 +76,7 @@ class MaterialDeletionTest {
         long otherId = insertUser("other@test.com");
         Long otherConceptId = insert("INSERT INTO user_concept (user_id, name, description) VALUES (?, '개념', '설명') RETURNING id",
                 otherId);
-        Long otherQuizId = insertWeaknessQuiz(otherId, otherConceptId);
+        Long otherQuizId = insertWeaknessQuiz(otherId);
 
         materialService.delete(userId, deleted.materialId());
 
@@ -170,10 +169,9 @@ class MaterialDeletionTest {
         return new MaterialFixture(materialId, chunkId, conceptId, userConceptId);
     }
 
-    private Long insertWeaknessQuiz(long ownerId, Long userConceptId) {
+    private Long insertWeaknessQuiz(long ownerId) {
         Long quizId = insert("INSERT INTO quiz (user_id, kind, format, difficulty) VALUES (?, 'WEAKNESS', 'OX', 'NORMAL') RETURNING id",
                 ownerId);
-        insert("INSERT INTO weakness_target (quiz_id, user_concept_id) VALUES (?, ?) RETURNING id", quizId, userConceptId);
         return quizId;
     }
 

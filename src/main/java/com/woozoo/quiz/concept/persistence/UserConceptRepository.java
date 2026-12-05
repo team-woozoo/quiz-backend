@@ -89,7 +89,7 @@ public class UserConceptRepository {
     }
 
     // 자료를 지우면 개념 매핑은 함께 지워지지만 사용자 개념은 남는다. 매핑이 하나도 없는 사용자 개념을 지운다.
-    // 그 개념을 가리키던 약점 대상과 생성 작업은 개념을 따라 지워진다
+    // 그 개념을 가리키던 작업 대상(generation_job_target) 행은 개념을 따라 지워진다
     public int deleteUnmapped(long userId) {
         return jdbcClient.sql("""
                         DELETE FROM user_concept uc

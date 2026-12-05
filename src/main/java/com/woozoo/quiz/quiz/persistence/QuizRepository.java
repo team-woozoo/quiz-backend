@@ -69,17 +69,6 @@ public class QuizRepository implements EmptyWeaknessQuizCleaner {
                 .update();
     }
 
-    // 약점 퀴즈가 어느 대표 개념을 보완하려고 만든 것인지 남긴다. 나중에 약점이 나아졌는지 볼 때 쓴다
-    public void saveWeaknessTarget(long quizId, long userConceptId) {
-        jdbcClient.sql("""
-                        INSERT INTO weakness_target (quiz_id, user_concept_id)
-                        VALUES (:quizId, :userConceptId)
-                        """)
-                .param("quizId", quizId)
-                .param("userConceptId", userConceptId)
-                .update();
-    }
-
     // 내가 만든 퀴즈에서 이 개념들로 낸 문제 문장을 최근 것부터 준다
     public List<String> findRecentQuestionContents(long userId, List<Long> materialConceptIds, int limit) {
         if (materialConceptIds.isEmpty()) {
@@ -161,7 +150,7 @@ public class QuizRepository implements EmptyWeaknessQuizCleaner {
     }
 
     // 자료를 지우면 그 자료의 문제는 함께 지워지지만, 약점 퀴즈는 자료를 가리키지 않아 문제 없는 퀴즈로 남는다.
-    // 그런 퀴즈를 지운다. 대상 개념(weakness_target)과 제출은 퀴즈를 따라 지워진다
+    // 그런 퀴즈를 지운다. 제출은 퀴즈를 따라 지워진다
     @Override
     public int deleteEmptyWeaknessQuizzes(long userId) {
         return jdbcClient.sql("""
