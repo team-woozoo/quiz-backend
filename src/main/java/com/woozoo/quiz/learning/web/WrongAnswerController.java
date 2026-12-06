@@ -28,6 +28,7 @@ public class WrongAnswerController {
             description = """
                     아직 해결하지 않은 오답을 처음 틀린 순서로 전체 준다. 퀴즈에서 틀리거나 안 푼 문제가 들어오고, 다시 맞히면 빠진다.
                     문제마다 보기와 정답(isCorrect), 해설, 근거와 페이지, 개념, 자료, 틀린 횟수를 준다. 앱이 바로 채점할 수 있다.
+                    selectedOptionId 는 가장 최근에 틀렸을 때 고른 보기다. 퀴즈와 복습 중 나중 것이고, 답을 고르지 않고 냈으면 null 이다.
                     오류: UNAUTHORIZED(401)""")
     @GetMapping("/users/me/wrong-answers")
     public List<WrongAnswerResponse> getMyWrongAnswers(@AuthenticationPrincipal Long userId) {
