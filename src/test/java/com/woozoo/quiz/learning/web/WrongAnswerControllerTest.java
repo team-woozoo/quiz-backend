@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -111,6 +112,8 @@ class WrongAnswerControllerTest {
                 .andExpect(jsonPath("$[0].options[1].isCorrect").value(false))
                 .andExpect(jsonPath("$[0].wrongCount").value(1))
                 .andExpect(jsonPath("$[0].lastWrongAt").isString())
+                // 퀴즈에서 답을 고르지 않고 내 틀린 문제라 고른 답이 없다
+                .andExpect(jsonPath("$[0].selectedOptionId").value(nullValue()))
                 .andExpect(jsonPath("$[1].questionId").value(q3));
     }
 
@@ -132,14 +135,15 @@ class WrongAnswerControllerTest {
     }
 
     @Test
-    void 복습에서_또_틀리면_틀린_횟수가_는다() throws Exception {
+    void 복습에서_또_틀리면_틀린_횟수가_늘고_그때_고른_답이_나온다() throws Exception {
         review(Map.of(q3, quiz.wrongOptionOf(q3)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.results[0].correct").value(false));
 
         getWithToken("/users/me/wrong-answers")
                 .andExpect(jsonPath("$[1].questionId").value(q3))
-                .andExpect(jsonPath("$[1].wrongCount").value(2));
+                .andExpect(jsonPath("$[1].wrongCount").value(2))
+                .andExpect(jsonPath("$[1].selectedOptionId").value(quiz.wrongOptionOf(q3)));
     }
 
     // 복습 결과는 지금 실력이라 분석에 들어가지만, 그날 퀴즈를 푼 점수는 바뀌지 않는다

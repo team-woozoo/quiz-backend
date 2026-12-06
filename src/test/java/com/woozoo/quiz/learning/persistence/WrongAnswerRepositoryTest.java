@@ -4,6 +4,7 @@ import com.woozoo.quiz.TestcontainersConfiguration;
 import com.woozoo.quiz.auth.persistence.UserRepository;
 import com.woozoo.quiz.concept.persistence.MaterialConceptRepository;
 import com.woozoo.quiz.learning.QuizFixture;
+import com.woozoo.quiz.learning.domain.NewSubmission;
 import com.woozoo.quiz.learning.domain.QuestionResult;
 import com.woozoo.quiz.learning.domain.WrongAnswerKey;
 import com.woozoo.quiz.learning.domain.WrongAnswerQuestion;
@@ -45,6 +46,8 @@ class WrongAnswerRepositoryTest {
     MaterialConceptRepository materialConceptRepository;
     @Autowired
     QuizRepository quizRepository;
+    @Autowired
+    SubmissionRepository submissionRepository;
     @Autowired
     JdbcClient jdbcClient;
 
@@ -173,7 +176,57 @@ class WrongAnswerRepositoryTest {
             assertThat(question.materialTitle()).isEqualTo("네트워크 5강");
             assertThat(question.wrongCount()).isEqualTo(2);
             assertThat(question.lastWrongAt()).isNotNull();
+            // 제출 기록 없이 오답만 있어도 빠지지 않고, 고른 답만 비어 있다
+            assertThat(question.selectedOptionId()).isNull();
         });
+    }
+
+    // 한 트랜잭션이라 제출 시각이 같아, 나중에 저장한 제출이 최근으로 잡힌다
+    @Test
+    void 고른_답은_퀴즈와_복습에서_가장_최근에_틀린_답이다() {
+        long wrongOption = quiz.wrongOptionOf(key.questionId());
+        long quizSubmission = submissionRepository.save(new NewSubmission(quiz.userId(), quiz.quizId()));
+        submissionRepository.saveAnswers(quizSubmission, List.of(new QuestionResult(key.questionId(), null, false)));
+        long review = submissionRepository.saveReview(quiz.userId());
+        submissionRepository.saveAnswers(review, List.of(new QuestionResult(key.questionId(), wrongOption, false)));
+        wrongAnswerRepository.recordWrong(key);
+
+        assertThat(wrongAnswerRepository.findUnresolved(quiz.userId()))
+                .singleElement()
+                .extracting(WrongAnswerQuestion::selectedOptionId)
+                .isEqualTo(wrongOption);
+    }
+
+    @Test
+    void 가장_최근에_답을_고르지_않고_틀렸으면_고른_답이_없다() {
+        long wrongOption = quiz.wrongOptionOf(key.questionId());
+        long first = submissionRepository.save(new NewSubmission(quiz.userId(), quiz.quizId()));
+        submissionRepository.saveAnswers(first, List.of(new QuestionResult(key.questionId(), wrongOption, false)));
+        long second = submissionRepository.save(new NewSubmission(quiz.userId(), quiz.quizId()));
+        submissionRepository.saveAnswers(second, List.of(new QuestionResult(key.questionId(), null, false)));
+        wrongAnswerRepository.recordWrong(key);
+
+        assertThat(wrongAnswerRepository.findUnresolved(quiz.userId()))
+                .singleElement()
+                .extracting(WrongAnswerQuestion::selectedOptionId)
+                .isNull();
+    }
+
+    // 맞힌 답은 고른 답으로 보지 않는다. 다시 틀렸을 때 그 전에 맞힌 답이 아니라 틀린 답이 보여야 한다
+    @Test
+    void 맞힌_답은_건너뛰고_틀린_답을_고른다() {
+        long wrongOption = quiz.wrongOptionOf(key.questionId());
+        long correctOption = quiz.correctOptionOf(key.questionId());
+        long wrong = submissionRepository.save(new NewSubmission(quiz.userId(), quiz.quizId()));
+        submissionRepository.saveAnswers(wrong, List.of(new QuestionResult(key.questionId(), wrongOption, false)));
+        long correct = submissionRepository.saveReview(quiz.userId());
+        submissionRepository.saveAnswers(correct, List.of(new QuestionResult(key.questionId(), correctOption, true)));
+        wrongAnswerRepository.recordWrong(key);
+
+        assertThat(wrongAnswerRepository.findUnresolved(quiz.userId()))
+                .singleElement()
+                .extracting(WrongAnswerQuestion::selectedOptionId)
+                .isEqualTo(wrongOption);
     }
 
     @Test

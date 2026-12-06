@@ -21,5 +21,7 @@ public record WrongAnswerQuestion(
         long materialId,
         String materialTitle,
         int wrongCount,
-        Instant lastWrongAt) {
+        Instant lastWrongAt,
+        // 가장 최근에 틀렸을 때 고른 보기. 답을 고르지 않고 냈으면 null 이다
+        Long selectedOptionId) {
 }

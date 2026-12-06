@@ -32,7 +32,9 @@ public record WrongAnswerResponse(
         @Schema(description = "이 문제를 틀린 횟수. 퀴즈와 오답 노트에서 틀린 것을 모두 센다")
         int wrongCount,
         @Schema(description = "가장 최근에 틀린 시각")
-        Instant lastWrongAt) {
+        Instant lastWrongAt,
+        @Schema(nullable = true, description = "가장 최근에 틀렸을 때 고른 보기의 optionId. options 중 하나다. 답을 고르지 않고 냈으면 null 이다")
+        Long selectedOptionId) {
 
     public static WrongAnswerResponse from(WrongAnswerNote note) {
         WrongAnswerQuestion question = note.question();
@@ -51,7 +53,8 @@ public record WrongAnswerResponse(
                 question.totalPageCount(),
                 note.options().stream().map(OptionResponse::from).toList(),
                 question.wrongCount(),
-                question.lastWrongAt());
+                question.lastWrongAt(),
+                question.selectedOptionId());
     }
 
     public record OptionResponse(long optionId, int orderNo, String content, boolean isCorrect) {
