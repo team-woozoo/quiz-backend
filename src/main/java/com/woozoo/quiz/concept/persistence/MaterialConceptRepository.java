@@ -84,6 +84,22 @@ public class MaterialConceptRepository {
                 .isPresent();
     }
 
+    // 조회만 하는 곳에서 쓰는 주인 확인이라 lockOwnedBy 와 달리 잠그지 않는다
+    public boolean existsOwnedBy(long materialConceptId, long userId) {
+        return jdbcClient.sql("""
+                        SELECT EXISTS (
+                            SELECT 1
+                            FROM material_concept mc
+                            JOIN material m ON m.id = mc.material_id
+                            WHERE mc.id = :materialConceptId AND m.owner_id = :userId
+                        )
+                        """)
+                .param("materialConceptId", materialConceptId)
+                .param("userId", userId)
+                .query(Boolean.class)
+                .single();
+    }
+
     // 업로드 분석으로 나온 개념을 페이지에 잇는다. 검증기가 같은 청크 번호를 이미 빼서 겹치지 않지만,
     // 겹쳐도 같은 연결이라 오류 대신 넘어간다
     public void linkChunk(long materialConceptId, long materialChunkId) {
