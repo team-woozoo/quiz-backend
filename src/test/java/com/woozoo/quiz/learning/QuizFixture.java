@@ -39,7 +39,9 @@ public class QuizFixture {
         this.quizRepository = quizRepository;
     }
 
-    public record Created(long userId, long quizId, List<Long> questionIds, List<StoredOption> options) {
+    // conceptId 와 chunkId 는 같은 개념으로 퀴즈를 더 만들 때 쓴다
+    public record Created(long userId, long quizId, long conceptId, long chunkId,
+                          List<Long> questionIds, List<StoredOption> options) {
 
         // 문제의 정답 보기 id
         public long correctOptionOf(long questionId) {
@@ -76,7 +78,24 @@ public class QuizFixture {
             quizRepository.saveOption(questionId, 2, "X", false);
             questionIds.add(questionId);
         }
-        return new Created(userId, quizId, List.copyOf(questionIds), quizRepository.findOptions(quizId));
+        return new Created(userId, quizId, conceptId, chunkId, List.copyOf(questionIds), quizRepository.findOptions(quizId));
+    }
+
+    // base 와 같은 개념으로 고른 개념 퀴즈처럼 자료 없이 만든 객관식 퀴즈. 문제마다 첫 보기가 정답이다
+    public Created createMultipleChoiceQuizOn(Created base, int questionCount) {
+        long quizId = quizRepository.save(new NewQuiz(base.userId(), null, QuizKind.WEAKNESS,
+                QuizFormat.MULTIPLE_CHOICE, Difficulty.NORMAL));
+        List<Long> questionIds = new ArrayList<>();
+        for (int orderNo = 1; orderNo <= questionCount; orderNo++) {
+            long questionId = quizRepository.saveQuestion(new NewQuestion(quizId, orderNo, base.conceptId(), base.chunkId(),
+                    "TCP는 연결 지향 프로토콜이다.", CognitiveType.APPLY, "객관식 " + orderNo, "객관식 해설"));
+            for (int optionNo = 1; optionNo <= QuizFormat.MULTIPLE_CHOICE.optionCount(); optionNo++) {
+                quizRepository.saveOption(questionId, optionNo, "보기 " + optionNo, optionNo == 1);
+            }
+            questionIds.add(questionId);
+        }
+        return new Created(base.userId(), quizId, base.conceptId(), base.chunkId(),
+                List.copyOf(questionIds), quizRepository.findOptions(quizId));
     }
 
     public Created createQuiz(String email, int questionCount) {

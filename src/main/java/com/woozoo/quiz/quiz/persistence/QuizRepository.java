@@ -1,6 +1,7 @@
 package com.woozoo.quiz.quiz.persistence;
 
 import com.woozoo.quiz.material.port.EmptyWeaknessQuizCleaner;
+import com.woozoo.quiz.quiz.domain.ConceptQuestion;
 import com.woozoo.quiz.quiz.domain.NewQuestion;
 import com.woozoo.quiz.quiz.domain.NewQuiz;
 import com.woozoo.quiz.quiz.domain.StoredOption;
@@ -113,6 +114,25 @@ public class QuizRepository implements EmptyWeaknessQuizCleaner {
                         """)
                 .param("quizId", quizId)
                 .query(StoredQuestion.class)
+                .list();
+    }
+
+    // 개념 하나로 만든 내 문제를 최근 퀴즈부터, 같은 퀴즈 안에서는 문제 번호 순서로 준다.
+    // 자료로 만든 퀴즈와 고른 개념으로 만든 퀴즈의 문제가 모두 들어온다
+    public List<ConceptQuestion> findQuestionsOfConcept(long userId, long materialConceptId) {
+        return jdbcClient.sql("""
+                        SELECT q.id, q.quiz_id, qz.format, q.content, q.cognitive_type, q.explanation, q.source_quote,
+                               c.page_no AS source_page_no, m.total_page_count
+                        FROM question q
+                        JOIN quiz qz ON qz.id = q.quiz_id
+                        JOIN material_chunk c ON c.id = q.source_chunk_id
+                        JOIN material m ON m.id = c.material_id
+                        WHERE q.material_concept_id = :materialConceptId AND qz.user_id = :userId
+                        ORDER BY qz.id DESC, q.order_no
+                        """)
+                .param("userId", userId)
+                .param("materialConceptId", materialConceptId)
+                .query(ConceptQuestion.class)
                 .list();
     }
 

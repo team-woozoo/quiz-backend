@@ -36,12 +36,13 @@ class MaterialConceptRepositoryTest {
     @Autowired
     JdbcClient jdbcClient;
 
+    long userId;
     long materialId;
     long otherMaterialId;
 
     @BeforeEach
     void setup() {
-        long userId = userRepository.save(new NewUser("concept@test.com", "1234", "홍길동"));
+        userId = userRepository.save(new NewUser("concept@test.com", "1234", "홍길동"));
         materialId = materialRepository.save(new NewMaterial(userId, "네트워크 5강", "05.pdf", FileType.PDF, 30, TestHashes.unique()));
         otherMaterialId = materialRepository.save(new NewMaterial(userId, "네트워크 6강", "06.pdf", FileType.PDF, 30, TestHashes.unique()));
     }
@@ -127,5 +128,15 @@ class MaterialConceptRepositoryTest {
                 .query(Long.class)
                 .single();
         assertThat(count).isEqualTo(1L);
+    }
+
+    @Test
+    void 내_자료의_개념인지_잠그지_않고_확인한다() {
+        long conceptId = materialConceptRepository.save(materialId, "TCP 연결", "설명", List.of());
+        long otherUserId = userRepository.save(new NewUser("other@test.com", "1234", "남"));
+
+        assertThat(materialConceptRepository.existsOwnedBy(conceptId, userId)).isTrue();
+        assertThat(materialConceptRepository.existsOwnedBy(conceptId, otherUserId)).isFalse();
+        assertThat(materialConceptRepository.existsOwnedBy(Long.MAX_VALUE, userId)).isFalse();
     }
 }
