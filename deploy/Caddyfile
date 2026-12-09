@@ -1,0 +1,5 @@
+# 앱 앞에 서는 리버스 프록시. 도메인을 적어 두면 Caddy 가 Let's Encrypt 인증서를 받고 갱신한다.
+# 80 은 인증서 발급 확인과 https 로 넘기는 데 쓴다. SSE(text/event-stream)는 Caddy 가 알아서 바로 흘려보낸다
+iquiz-woozoo.duckdns.org {
+	reverse_proxy app:8080
+}
