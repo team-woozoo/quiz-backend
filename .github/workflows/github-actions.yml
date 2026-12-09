@@ -103,10 +103,11 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           echo "${{ secrets.EC2_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
 
-      - name: Sync compose file
+      - name: Sync compose files
         run: |
           ssh "$SSH_TARGET" "mkdir -p ~/quiz-backend"
           scp deploy/compose.yaml "$SSH_TARGET:quiz-backend/compose.yaml"
+          scp deploy/Caddyfile "$SSH_TARGET:quiz-backend/Caddyfile"
 
       - name: Log in to GHCR on server
         env:
